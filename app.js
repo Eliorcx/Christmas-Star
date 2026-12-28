@@ -521,9 +521,13 @@ bot.action("referral_stats", async ctx => {
   await ctx.answerCbQuery();
   if (!(await ensureVerified(ctx))) return;
   const r = await db.query("SELECT username,first_name FROM users WHERE referred_by=$1 AND verified=TRUE ORDER BY created_at DESC", [uid(ctx)]);
-  let msg = "📊 YOUR JOINED REFERRALS\n\n";
-  if (!r.rows.length) msg += "No referrals have completed compulsory channel joining yet.";
-  else r.rows.forEach((u, i) => { msg += (i + 1) + ". " + (u.username ? "@" + u.username : u.first_name) + " — Joined\n"; });
+  const u = await userRow(uid(ctx));
+  const parent = u?.referred_by ? await userRow(u.referred_by) : null;
+  let msg = "📊 INVITE STATISTICS\n\n";
+  msg += "Total invites: "+r.rows.length+"\n\n";
+  if (!r.rows.length) msg += "No joined referrals yet.";
+  else r.rows.forEach((person, i) => { msg += (i + 1) + ". " + (person.username ? "@" + person.username : person.first_name) + " — Joined\n"; });
+  msg += "\nInvited by: " + (parent ? (parent.username ? "@"+parent.username : parent.first_name) : "Nobody");
   await ctx.reply(msg, back("referral"));
 });
 
@@ -813,9 +817,12 @@ bot.hears("📊 Dashboard", async ctx => {
   if (!(await ensureVerified(ctx))) return;
   const u=await userRow(uid(ctx));
   const r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);
-  const msg="📊 YOUR DASHBOARD\n\n💰 Total balance: ₦"+money(u.balance)+
-    "\n👥 Total invites: "+r.rows[0].count+
-    "\n💳 Wallet: "+(u.wallet||"Wallet not set")+
+  const account = u.username ? "@"+u.username : (u.first_name || "Telegram user");
+  const msg="📊 YOUR DASHBOARD\n\n"+
+    "Account: "+account+"\n\n"+
+    "Total balance: ₦"+money(u.balance)+"\n\n"+
+    "Total invites: "+r.rows[0].count+"\n\n"+
+    "Wallet: "+(u.wallet||"Wallet not set")+
     "\n\n👥 Refer more, earn more, withdraw more!";
   return ctx.reply(msg,mainMenu);
 });
@@ -825,20 +832,17 @@ bot.hears("👥 Invite", async ctx => {
   const u=await userRow(uid(ctx)),parent=u?.referred_by?await userRow(u.referred_by):null;
   const r=await db.query("SELECT username,first_name FROM users WHERE referred_by=$1 AND verified=TRUE ORDER BY created_at DESC",[uid(ctx)]);
   const me=await bot.telegram.getMe();
-  let msg="👥 INVITE MORE, EARN MORE, WITHDRAW MORE\n\nTotal invites: "+r.rows.length+"\n\nYour invite link:\nhttps://t.me/"+me.username+"?start="+uid(ctx)+"\n\n📊 YOUR REFERRALS\n\n";
-  if(!r.rows.length) msg+="No joined referrals yet.";
-  else r.rows.forEach((x,i)=>{msg+=(i+1)+". "+(x.username?"@"+x.username:x.first_name)+" — Joined\n";});
-  msg+="\nInvited by: "+(parent?(parent.username?"@"+parent.username:parent.first_name):"Nobody");
-  return ctx.reply(msg,Markup.inlineKeyboard([[Markup.button.callback("📊 Referral Statistics","referral_stats")]]));
+  const msg="👥 INVITE MORE, EARN MORE, WITHDRAW MORE\n\n"+
+    "Total invites: "+r.rows.length+
+    "\n\nYour invite link:\nhttps://t.me/"+me.username+"?start="+uid(ctx);
+  return ctx.reply(msg,Markup.inlineKeyboard([[Markup.button.callback("📊 Invite Statistics","referral_stats")]]));
 });
 bot.hears("💳 Wallet", async ctx => {
   await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
   const u=await userRow(uid(ctx));
-  if(u.wallet) return ctx.reply("💳 YOUR WALLET\n\nCurrent wallet:\n"+u.wallet,
+  return ctx.reply("💳 YOUR WALLET\n\nCurrent wallet:\n"+(u.wallet||"Wallet not set"),
     Markup.inlineKeyboard([[Markup.button.callback("✏️ Change Wallet","wallet_change")]]));
-  await stateSet(uid(ctx),"wallet");
-  return ctx.reply("Your wallet is not set yet. Send your wallet/payment details here.",mainMenu);
 });
 bot.hears("💸 Withdraw", async ctx => startWithdrawal(ctx));
 bot.hears("🎯 Tasks", async ctx => {
