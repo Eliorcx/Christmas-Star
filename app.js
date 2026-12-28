@@ -213,7 +213,7 @@ async function showNextTaskSubmission(ctx) {
   const count = await db.query("SELECT COUNT(*) FROM task_submissions WHERE status='pending'");
   const caption = "🎯 TASK REVIEW QUEUE\n\nSubmission: #" + x.id +
     "\nPending in queue: " + count.rows[0].count + "\nTask: " + x.title +
-    "\nReward: ₦" + money(x.reward) + "\nUser: " + (x.username ? "@" + x.username : x.first_name) +
+    "\nReward: ⭐" + money(x.reward) + "\nUser: " + (x.username ? "@" + x.username : x.first_name) +
     "\nUser ID: " + x.user_id + "\nSubmitted: " + new Date(x.created_at).toLocaleString("en-NG");
   return ctx.replyWithPhoto(x.proof_file_id, {caption,
     ...Markup.inlineKeyboard([
@@ -227,7 +227,7 @@ async function showNextWithdrawal(ctx) {
   const r = await db.query("SELECT w.*,u.username,u.first_name FROM withdrawals w JOIN users u ON u.user_id=w.user_id WHERE w.status='pending' ORDER BY w.created_at ASC,w.id ASC LIMIT 1");
   if (!r.rows.length) return ctx.reply("✅ The withdrawal review queue is empty.", back("admin_back"));
   const w=r.rows[0], count=await db.query("SELECT COUNT(*) FROM withdrawals WHERE status='pending'");
-  const caption="💸 WITHDRAWAL REVIEW QUEUE\n\nRequest: #"+w.id+"\nPending in queue: "+count.rows[0].count+"\nUser: "+(w.username?"@"+w.username:w.first_name)+"\nUser ID: "+w.user_id+"\nRequested: ₦"+money(w.amount)+"\nFee: ₦"+money(w.fee)+"\nPayout: ₦"+money(w.payout_amount)+"\nWallet: "+w.payout_channel+"\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG");
+  const caption="💸 WITHDRAWAL REVIEW QUEUE\n\nRequest: #"+w.id+"\nPending in queue: "+count.rows[0].count+"\nUser: "+(w.username?"@"+w.username:w.first_name)+"\nUser ID: "+w.user_id+"\nRequested: ⭐"+money(w.amount)+"\nFee: ⭐"+money(w.fee)+"\nPayout: ⭐"+money(w.payout_amount)+"\nWallet: "+w.payout_channel+"\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG");
   return ctx.reply(caption,Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+w.id),Markup.button.callback("❌ Decline","wd_decline:"+w.id)],[Markup.button.callback("🔄 Refresh queue","withdraw_queue"),Markup.button.callback("⚙️ Admin panel","admin_back")]]));
 }
 async function showNextSupport(ctx) {
@@ -264,7 +264,7 @@ async function adminStatsPage(ctx,type="all") {
   if(type==="withdrawals") {
     const r=await db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending,COUNT(*) FILTER(WHERE status='paid') AS paid,COUNT(*) FILTER(WHERE status='declined') AS declined,COALESCE(SUM(payout_amount) FILTER(WHERE status='paid'),0) AS payout FROM withdrawals");
     const x=r.rows[0];
-    return ctx.reply("💸 WITHDRAWAL STATISTICS\n\nRequests: "+x.total+"\nPending: "+x.pending+"\nPaid: "+x.paid+"\nDeclined: "+x.declined+"\nTotal payout: ₦"+money(x.payout),back("admstats:all"));
+    return ctx.reply("💸 WITHDRAWAL STATISTICS\n\nRequests: "+x.total+"\nPending: "+x.pending+"\nPaid: "+x.paid+"\nDeclined: "+x.declined+"\nTotal payout: ⭐"+money(x.payout),back("admstats:all"));
   }
   if(type==="referrals") {
     const r=await db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE referral_reward_paid) AS rewarded FROM users WHERE referred_by IS NOT NULL");
@@ -283,7 +283,7 @@ async function adminStatsPage(ctx,type="all") {
     db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending FROM support_messages")
   ]);
   const x=w.rows[0],y=p.rows[0];
-  return ctx.reply("📊 CHRISTMAS STAR STATISTICS\n\nUsers: "+u.rows[0].total+" (Verified: "+u.rows[0].verified+")\nCombined balances: ₦"+money(u.rows[0].balance)+"\n\nActive tasks: "+t.rows[0].active+" (Total: "+t.rows[0].total+")\nPending withdrawals: "+x.pending+"\nPaid withdrawals: "+x.paid+"\nTotal payout: ₦"+money(x.payout)+"\n\nReferrals: "+f.rows[0].total+"\nSupport messages: "+y.total+" (Pending: "+y.pending+")",
+  return ctx.reply("📊 CHRISTMAS STAR STATISTICS\n\nUsers: "+u.rows[0].total+" (Verified: "+u.rows[0].verified+")\nCombined balances: ⭐"+money(u.rows[0].balance)+"\n\nActive tasks: "+t.rows[0].active+" (Total: "+t.rows[0].total+")\nPending withdrawals: "+x.pending+"\nPaid withdrawals: "+x.paid+"\nTotal payout: ⭐"+money(x.payout)+"\n\nReferrals: "+f.rows[0].total+"\nSupport messages: "+y.total+" (Pending: "+y.pending+")",
     Markup.inlineKeyboard([[Markup.button.callback("Channel statistics","admstats:channels"),Markup.button.callback("Task statistics","admstats:tasks")],[Markup.button.callback("Withdrawal statistics","admstats:withdrawals"),Markup.button.callback("Referral statistics","admstats:referrals")],[Markup.button.callback("Support statistics","admstats:support"),Markup.button.callback("View users","adm:view_users")],[Markup.button.callback("Admin panel","admin_back")]]));
 }
 
@@ -311,7 +311,7 @@ async function adminUserDetails(ctx,id) {
     db.query("SELECT COUNT(*) AS total FROM support_messages WHERE user_id=$1",[id])
   ]);
   const a=tasks.rows[0],w=wd.rows[0];
-  return ctx.reply("👤 USER DETAILS\n\nName: "+(u.first_name||"User")+"\nUsername: "+(u.username?"@"+u.username:"Not set")+"\nUser ID: "+u.user_id+"\nJoined: "+(u.created_at?new Date(u.created_at).toLocaleString("en-NG"):"Unknown")+"\nVerified: "+(u.verified?"Yes":"No")+"\nBalance: ₦"+money(u.balance)+"\nWallet: "+(u.wallet||"Not set")+"\nTotal withdrawals: ₦"+money(u.total_withdrawals)+"\n\nReferrals: "+refs.rows[0].n+"\nTask submissions: "+a.total+" (Approved: "+a.approved+", Pending: "+a.pending+")\nWithdrawals: "+w.total+" (Pending: "+w.pending+", Paid: "+w.paid+")\nTotal payout: ₦"+money(w.payout)+"\nSupport messages: "+sup.rows[0].total,
+  return ctx.reply("👤 USER DETAILS\n\nName: "+(u.first_name||"User")+"\nUsername: "+(u.username?"@"+u.username:"Not set")+"\nUser ID: "+u.user_id+"\nJoined: "+(u.created_at?new Date(u.created_at).toLocaleString("en-NG"):"Unknown")+"\nVerified: "+(u.verified?"Yes":"No")+"\nBalance: ⭐"+money(u.balance)+"\nWallet: "+(u.wallet||"Not set")+"\nTotal withdrawals: ⭐"+money(u.total_withdrawals)+"\n\nReferrals: "+refs.rows[0].n+"\nTask submissions: "+a.total+" (Approved: "+a.approved+", Pending: "+a.pending+")\nWithdrawals: "+w.total+" (Pending: "+w.pending+", Paid: "+w.paid+")\nTotal payout: ⭐"+money(w.payout)+"\nSupport messages: "+sup.rows[0].total,
     Markup.inlineKeyboard([[Markup.button.callback("⬅️ Back to users","admusers:0"),Markup.button.callback("⚙️ Admin panel","admin_back")]]));
 }
 
@@ -428,7 +428,7 @@ bot.action("verify_join", async ctx => {
       finally { client.release(); }
       const label=u.username?"@"+u.username:(u.first_name||"New user");
       let notice="🎉 NEW REFERRAL\n\nUser: "+label+"\nUser ID: "+uid(ctx)+"\nStatus: Joined";
-      if(credited) notice+="\nReferral reward: ₦"+money(reward);
+      if(credited) notice+="\nReferral reward: ⭐"+money(reward);
       try { await bot.telegram.sendMessage(String(u.referred_by),notice); }
       catch(e) { console.error("Referral notification failed:",e.message); }
     }
@@ -455,7 +455,7 @@ bot.action("dashboard", async ctx => {
   const count = await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE", [uid(ctx)]);
   await ctx.reply(
     "📊 YOUR DASHBOARD\n\n" +
-    "Current balance:\n₦" + money(u.balance) + "\n\n" +
+    "Current balance:\n⭐" + money(u.balance) + "\n\n" +
     "Total invites: " + count.rows[0].count + "\n" +
     "Wallet: " + (u.wallet || "Wallet not set"),
     back()
@@ -540,7 +540,7 @@ bot.action("statistics", async ctx => {
   const u = await db.query("SELECT COUNT(*) AS n FROM users");
   const w = await db.query("SELECT COALESCE(SUM(payout_amount),0) AS paid,COUNT(*) FILTER(WHERE status='paid') AS count FROM withdrawals WHERE status='paid'");
   await ctx.reply("📈 CHRISTMAS STAR STATISTICS\n\n👥 Total users: " + u.rows[0].n +
-    "\n💸 Total withdrawn: ₦" + money(w.rows[0].paid) +
+    "\n💸 Total withdrawn: ⭐" + money(w.rows[0].paid) +
     "\n✅ Total paid: " + w.rows[0].count + "\n\nCreated by Elior", back());
 });
 
@@ -562,16 +562,16 @@ async function startWithdrawal(ctx) {
   }
   const u=await userRow(uid(ctx));
   await stateSet(uid(ctx),"withdraw_amount");
-  return ctx.reply("💸 WITHDRAWAL\n\nHow much do you want to withdraw?\nAvailable balance: ₦"+money(u.balance)+"\n\nEnter the amount:",back());
+  return ctx.reply("💸 WITHDRAWAL\n\nHow much do you want to withdraw?\nAvailable balance: ⭐"+money(u.balance)+"\n\nEnter the amount:",back());
 }
 bot.action("withdraw",async ctx=>{await ctx.answerCbQuery();return startWithdrawal(ctx);});
 
 async function showWithdrawalConfirmation(ctx,data,wallet) {
   const rate=Number(await setting("withdrawal_fee","0"));
-  const feeLine=data.fee>0 ? "\nFee ("+rate+"%): ₦"+money(data.fee) : "\nFee: ₦0.00";
+  const feeLine=data.fee>0 ? "\nFee ("+rate+"%): ⭐"+money(data.fee) : "\nFee: ⭐0.00";
   await stateSet(uid(ctx),"withdraw_confirm",data);
-  return ctx.reply("🧾 CONFIRM WITHDRAWAL\n\nAmount requested: ₦"+money(data.amount)+feeLine+
-    "\nAmount to be paid: ₦"+money(data.payout)+"\nWallet/payment details: "+wallet+
+  return ctx.reply("🧾 CONFIRM WITHDRAWAL\n\nAmount requested: ⭐"+money(data.amount)+feeLine+
+    "\nAmount to be paid: ⭐"+money(data.payout)+"\nWallet/payment details: "+wallet+
     "\n\nConfirm this withdrawal request?",
     Markup.inlineKeyboard([[Markup.button.callback("✅ Confirm","withdraw_confirm"),Markup.button.callback("❌ Cancel","withdraw_cancel")]]));
 }
@@ -579,9 +579,9 @@ async function createWithdrawal(ctx,amount) {
   const min=Number(await setting("minimum_withdrawal","0")),max=Number(await setting("maximum_withdrawal","0"));
   const rate=Number(await setting("withdrawal_fee","0")),u=await userRow(uid(ctx));
   if(!Number.isFinite(amount)||amount<=0) return ctx.reply("Enter a valid amount.");
-  if(amount<min) return ctx.reply("❌ Minimum withdrawal is ₦"+money(min)+".");
-  if(max>0&&amount>max) return ctx.reply("❌ Maximum withdrawal is ₦"+money(max)+".");
-  if(amount>Number(u.balance)) return ctx.reply("❌ Insufficient balance. Your balance is ₦"+money(u.balance)+".");
+  if(amount<min) return ctx.reply("❌ Minimum withdrawal is ⭐"+money(min)+".");
+  if(max>0&&amount>max) return ctx.reply("❌ Maximum withdrawal is ⭐"+money(max)+".");
+  if(amount>Number(u.balance)) return ctx.reply("❌ Insufficient balance. Your balance is ⭐"+money(u.balance)+".");
   const fee=Math.round(amount*rate)/100,payout=amount-fee;
   if(payout<=0) return ctx.reply("The fee must be lower than the withdrawal amount.");
   const data={amount,fee,payout};
@@ -641,11 +641,11 @@ bot.action(/^adm:(.+)$/, async ctx => {
     add_task: ["task_title", "Send the new task title."],
     add_task_reward: ["task_reward_choose", "Choose the task whose reward you want to set."],
     remove_task: ["remove_task", "Choose the task to remove."],
-    set_minimum_withdrawal: ["set_min", "Enter the minimum withdrawal amount in naira."],
-    set_maximum_withdrawal: ["set_max", "Enter the maximum withdrawal amount in naira. Enter 0 for no maximum."],
+    set_minimum_withdrawal: ["set_min", "Enter the minimum withdrawal amount in Stars."],
+    set_maximum_withdrawal: ["set_max", "Enter the maximum withdrawal amount in Stars. Enter 0 for no maximum."],
     set_fee: ["set_fee", "Enter the withdrawal fee percentage. Example: 5 means 5%."],
     set_payment_channel: ["set_payment_channel", "Send the payment channel @username or channel link. The bot must be an administrator there."],
-    set_referral_reward: ["set_referral", "Enter the referral reward amount in naira."],
+    set_referral_reward: ["set_referral", "Enter the referral reward amount in Stars."],
     turn_off_withdrawals: ["toggle_withdrawals", "false"],
     turn_on_withdrawals: ["toggle_withdrawals", "true"],
     add_admin: ["add_admin", "Send the Telegram numeric user ID to add as an admin."],
@@ -690,7 +690,7 @@ bot.action(/^adm:(.+)$/, async ctx => {
       buttons = r.rows.map(x => [Markup.button.callback("🗑 "+x.channel_name, "admremove_channel:"+x.id)]);
     } else if (state === "remove_task" || state === "task_reward_choose") {
       r = await db.query("SELECT id,title,reward FROM tasks WHERE active=TRUE ORDER BY id");
-      buttons = r.rows.map(x => [Markup.button.callback(x.title+(state==="task_reward_choose" ? " — ₦"+money(x.reward) : ""), (state==="remove_task" ? "admremove_task:" : "admtask_reward:")+x.id)]);
+      buttons = r.rows.map(x => [Markup.button.callback(x.title+(state==="task_reward_choose" ? " — ⭐"+money(x.reward) : ""), (state==="remove_task" ? "admremove_task:" : "admtask_reward:")+x.id)]);
     } else {
       r = await db.query("SELECT user_id FROM admins");
       buttons = r.rows.filter(x => !OWNER_IDS.includes(String(x.user_id))).map(x => [Markup.button.callback("Remove admin "+x.user_id, "admremove_admin:"+x.user_id)]);
@@ -750,7 +750,7 @@ bot.action(/^admtask_reward:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return;
   await stateSet(uid(ctx), "set_task_reward", { taskId: Number(ctx.match[1]) });
-  await ctx.reply("Enter the reward amount in naira for this task.", back("admin_back"));
+  await ctx.reply("Enter the reward amount in Stars for this task.", back("admin_back"));
 });
 bot.action(/^admremove_admin:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
@@ -798,12 +798,12 @@ bot.action(/^wd_refund:(\d+):(yes|no)$/, async ctx => {
     return ctx.reply(e.message);
   } finally { client.release(); }
   await stateClear(uid(ctx));
-  const text = "❌ Your withdrawal of ₦" + money(w.amount) + " has been declined.\nReason: " + s.data.reason +
+  const text = "❌ Your withdrawal of ⭐" + money(w.amount) + " has been declined.\nReason: " + s.data.reason +
     (refund ? "\nYour funds have been refunded." : "\nYour funds have not been refunded.");
   await bot.telegram.sendMessage(String(w.user_id), text);
   await notifyPaymentChannel("❌ NEW WITHDRAWAL REQUEST DECLINED\nUser ID: "+w.user_id+
-    "\nAmount requested: ₦"+money(w.amount)+"\nFee: ₦"+money(w.fee)+
-    "\nAmount to be paid: ₦"+money(w.payout_amount)+"\nStatus: DECLINED\nRefunded: "+(refund?"Yes":"No")+
+    "\nAmount requested: ⭐"+money(w.amount)+"\nFee: ⭐"+money(w.fee)+
+    "\nAmount to be paid: ⭐"+money(w.payout_amount)+"\nStatus: DECLINED\nRefunded: "+(refund?"Yes":"No")+
     "\nBot: @"+(await bot.telegram.getMe()).username);
   await ctx.reply("Withdrawal declined. User and payment channel notified.");
   await showNextWithdrawal(ctx);
@@ -823,7 +823,7 @@ bot.hears("📊 Dashboard", async ctx => {
   const account = u.username ? "@"+u.username : (u.first_name || "Telegram user");
   const msg="📊 YOUR DASHBOARD\n\n"+
     "Account: "+account+"\n\n"+
-    "Total balance: ₦"+money(u.balance)+"\n\n"+
+    "Total balance: ⭐"+money(u.balance)+"\n\n"+
     "Total invites: "+r.rows[0].count+"\n\n"+
     "Wallet: "+(u.wallet||"Wallet not set")+
     "\n\n👥 Refer more, earn more, withdraw more!";
@@ -863,7 +863,7 @@ bot.hears("📈 Statistics", async ctx => {
   if (!(await ensureVerified(ctx))) return;
   const u=await db.query("SELECT COUNT(*) AS n FROM users");
   const w=await db.query("SELECT COALESCE(SUM(payout_amount),0) AS paid,COUNT(*) FILTER(WHERE status='paid') AS count FROM withdrawals WHERE status='paid'");
-  return ctx.reply("📈 CHRISTMAS STAR STATISTICS\n\n👥 Total users: "+u.rows[0].n+"\n💸 Total withdrawn: ₦"+money(w.rows[0].paid)+"\n✅ Total paid: "+w.rows[0].count+"\n\nCreated by Elior",mainMenu);
+  return ctx.reply("📈 CHRISTMAS STAR STATISTICS\n\n👥 Total users: "+u.rows[0].n+"\n💸 Total withdrawn: ⭐"+money(w.rows[0].paid)+"\n✅ Total paid: "+w.rows[0].count+"\n\nCreated by Elior",mainMenu);
 });
 bot.hears("📩 Support", async ctx => {
   await clearAbandonedWithdrawalPrompt(ctx);
@@ -948,21 +948,21 @@ bot.on("message", async ctx => {
     }
     if (s.state === "task_link") {
       await stateSet(id,"task_create_reward",{...s.data,link:text?.toUpperCase()==="NONE"?null:text});
-      return ctx.reply("Enter the reward amount in naira. The task will only become available after its reward is saved.");
+      return ctx.reply("Enter the reward amount in Stars. The task will only become available after its reward is saved.");
     }
     if (s.state === "task_create_reward") {
       const amount=Number(text);
       if (!Number.isFinite(amount)||amount<0) return ctx.reply("Enter a valid non-negative reward amount.");
       await db.query("INSERT INTO tasks(title,description,link,reward) VALUES($1,$2,$3,$4)",[s.data.title,s.data.description,s.data.link,amount]);
       await stateClear(id);
-      return ctx.reply("✅ Task created and published.\nReward: ₦"+money(amount));
+      return ctx.reply("✅ Task created and published.\nReward: ⭐"+money(amount));
     }
     if (s.state === "set_task_reward") {
       const amount = Number(text);
       if (!Number.isFinite(amount) || amount < 0) return ctx.reply("Enter a valid non-negative reward.");
       await db.query("UPDATE tasks SET reward=$1 WHERE id=$2 AND active=TRUE", [amount, s.data.taskId]);
       await stateClear(id);
-      return ctx.reply("✅ Task reward updated to ₦"+money(amount)+".");
+      return ctx.reply("✅ Task reward updated to ⭐"+money(amount)+".");
     }
     if (["set_min","set_max","set_fee","set_referral"].includes(s.state)) {
       const n = Number(text);
@@ -1016,17 +1016,17 @@ bot.on("message", async ctx => {
         const fileId = ctx.message.photo.at(-1).file_id;
         await db.query("UPDATE withdrawals SET status='paid',payment_file_id=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [fileId,wId]);
         await bot.telegram.sendPhoto(String(w.user_id), fileId, {
-          caption: "✅ Your withdrawal of ₦"+money(w.amount)+" has been paid. Kindly check the payment photo above."
+          caption: "✅ Your withdrawal of ⭐"+money(w.amount)+" has been paid. Kindly check the payment photo above."
         });
       } else if (text) {
         await db.query("UPDATE withdrawals SET status='paid',payment_link=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [text,wId]);
-        await bot.telegram.sendMessage(String(w.user_id), "✅ Your withdrawal of ₦"+money(w.amount)+" has been paid. Kindly check the payment link below:\n"+text);
+        await bot.telegram.sendMessage(String(w.user_id), "✅ Your withdrawal of ⭐"+money(w.amount)+" has been paid. Kindly check the payment link below:\n"+text);
       } else return ctx.reply("Send a payment link as text or upload a payment photo.");
       await db.query("UPDATE users SET total_withdrawals=total_withdrawals+$1 WHERE user_id=$2", [w.payout_amount,w.user_id]);
       await stateClear(id);
       await notifyPaymentChannel("✅ NEW WITHDRAWAL PAID\nUser ID: "+w.user_id+
-        "\nAmount requested: ₦"+money(w.amount)+"\nFee: ₦"+money(w.fee)+
-        "\nAmount paid: ₦"+money(w.payout_amount)+"\nStatus: PAID\nBot: @"+(await bot.telegram.getMe()).username);
+        "\nAmount requested: ⭐"+money(w.amount)+"\nFee: ⭐"+money(w.fee)+
+        "\nAmount paid: ⭐"+money(w.payout_amount)+"\nStatus: PAID\nBot: @"+(await bot.telegram.getMe()).username);
       await ctx.reply("✅ Payment recorded and user notified.");
       return showNextWithdrawal(ctx);
     }
@@ -1100,14 +1100,14 @@ bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
   } finally { client.release(); }
   try {
     await bot.telegram.sendMessage(String(sub.user_id),decision==="approve"
-      ? "🎉 TASK APPROVED!\n\nTask: "+task.title+"\nReward credited: ₦"+money(task.reward)+"\nYour updated balance: ₦"+money(newBalance)
+      ? "🎉 TASK APPROVED!\n\nTask: "+task.title+"\nReward credited: ⭐"+money(task.reward)+"\nYour updated balance: ⭐"+money(newBalance)
       : "❌ Your task screenshot was declined.\n\nTask: "+task.title+"\nYou may review the instructions and submit a new screenshot.");
   } catch(e) { console.error("Task result notification failed:",e.message); }
   try { await ctx.editMessageCaption("✅ REVIEWED — "+(decision==="approve"?"APPROVED":"DECLINED")+
     "\nSubmission #"+id+"\nUser ID: "+sub.user_id+
-    (decision==="approve"?"\nReward credited: ₦"+money(task.reward):""),{reply_markup:{inline_keyboard:[]}}); } catch {}
+    (decision==="approve"?"\nReward credited: ⭐"+money(task.reward):""),{reply_markup:{inline_keyboard:[]}}); } catch {}
   await ctx.reply(decision==="approve"
-    ? "✅ Approved. ₦"+money(task.reward)+" credited. User balance: ₦"+money(newBalance)+"."
+    ? "✅ Approved. ⭐"+money(task.reward)+" credited. User balance: ⭐"+money(newBalance)+"."
     : "❌ Declined. User notified.");
   return showNextTaskSubmission(ctx);
 });
