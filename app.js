@@ -82,6 +82,10 @@ async function init() {
       message TEXT NOT NULL, reply TEXT, status TEXT NOT NULL DEFAULT 'pending',
       created_at TIMESTAMPTZ DEFAULT NOW()
     )`);
+  // Indexes keep oldest pending reviews fast and consistently ordered.
+  await db.query("CREATE INDEX IF NOT EXISTS withdrawals_pending_queue_idx ON withdrawals(status, created_at, id)");
+  await db.query("CREATE INDEX IF NOT EXISTS task_submissions_pending_queue_idx ON task_submissions(status, created_at, id)");
+  await db.query("CREATE INDEX IF NOT EXISTS support_pending_queue_idx ON support_messages(status, created_at, id)");
   await db.query(`
     CREATE TABLE IF NOT EXISTS channels (
       id SERIAL PRIMARY KEY, channel_name TEXT NOT NULL,
@@ -989,19 +993,36 @@ async function start() {
   await bot.launch();
   console.log("Christmas-Star bot is running.");
 
-  // Lightweight background heartbeat: verify database and Telegram connectivity.
-  const heartbeat = async () => {
+  // Background maintenance checks durable queues; admin decisions remain manual.
+  const backgroundMaintenance = async () => {
     try {
       await db.query("SELECT 1");
-      const me = await bot.telegram.getMe();
-      console.log("Background heartbeat OK — database and Telegram connected as @"+me.username);
+      const [queue, me] = await Promise.all([
+        db.query(`
+          SELECT
+            (SELECT COUNT(*)::int FROM withdrawals WHERE status='pending') AS pending_withdrawals,
+            (SELECT COUNT(*)::int FROM task_submissions WHERE status='pending') AS pending_submissions,
+            (SELECT COUNT(*)::int FROM support_messages WHERE status='pending') AS pending_support,
+            (SELECT COUNT(*)::int FROM tasks WHERE active=TRUE) AS active_tasks,
+            (SELECT MIN(created_at) FROM withdrawals WHERE status='pending') AS oldest_withdrawal,
+            (SELECT MIN(created_at) FROM task_submissions WHERE status='pending') AS oldest_submission,
+            (SELECT MIN(created_at) FROM support_messages WHERE status='pending') AS oldest_support
+        `),
+        bot.telegram.getMe()
+      ]);
+      const q = queue.rows[0];
+      console.log("Background check OK — @"+me.username+
+        " | withdrawals: "+q.pending_withdrawals+
+        " | screenshot reviews: "+q.pending_submissions+
+        " | support: "+q.pending_support+
+        " | active tasks: "+q.active_tasks);
     } catch (e) {
-      console.error("Background heartbeat failed:", e.message);
+      console.error("Background maintenance failed:", e.message);
     }
   };
-  await heartbeat();
-  const heartbeatTimer = setInterval(heartbeat, 5 * 60 * 1000);
-  heartbeatTimer.unref?.();
+  await backgroundMaintenance();
+  const maintenanceTimer = setInterval(backgroundMaintenance, 60 * 1000);
+  maintenanceTimer.unref?.();
 }
 start().catch(err => { console.error("Startup failed:", err); process.exit(1); });
 process.once("SIGINT", () => { bot.stop("SIGINT"); db.end(); });
