@@ -33,7 +33,7 @@ const back = (target = "main_menu") => Markup.inlineKeyboard([
 ]);
 
 async function init() {
-  await db.query(\`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS users (
       user_id BIGINT PRIMARY KEY, username TEXT, first_name TEXT,
       balance NUMERIC(20,2) NOT NULL DEFAULT 0,
@@ -41,31 +41,31 @@ async function init() {
       referred_by BIGINT, verified BOOLEAN NOT NULL DEFAULT FALSE,
       wallet TEXT, referral_reward_paid BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ DEFAULT NOW()
-    )\`);
+    )`);
   await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet TEXT");
   await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid BOOLEAN NOT NULL DEFAULT FALSE");
-  await db.query(\`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS settings (
       setting_key TEXT PRIMARY KEY, setting_value TEXT
-    )\`);
-  await db.query(\`
+    )`);
+  await db.query(`
     CREATE TABLE IF NOT EXISTS tasks (
       id SERIAL PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL,
       link TEXT, reward NUMERIC(20,2) NOT NULL DEFAULT 0,
       active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW()
-    )\`);
+    )`);
   await db.query("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reward NUMERIC(20,2) NOT NULL DEFAULT 0");
-  await db.query(\`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS task_submissions (
       id SERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(user_id),
       task_id INTEGER REFERENCES tasks(id), status TEXT NOT NULL DEFAULT 'pending',
       proof_file_id TEXT, reviewed_by BIGINT, reviewed_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ DEFAULT NOW(), UNIQUE(user_id, task_id)
-    )\`);
+    )`);
   await db.query("ALTER TABLE task_submissions ADD COLUMN IF NOT EXISTS proof_file_id TEXT");
   await db.query("ALTER TABLE task_submissions ADD COLUMN IF NOT EXISTS reviewed_by BIGINT");
   await db.query("ALTER TABLE task_submissions ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ");
-  await db.query(\`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS withdrawals (
       id SERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(user_id),
       amount NUMERIC(20,2) NOT NULL, fee NUMERIC(20,2) NOT NULL DEFAULT 0,
@@ -73,29 +73,29 @@ async function init() {
       status TEXT NOT NULL DEFAULT 'pending', payment_link TEXT,
       payment_file_id TEXT, rejection_reason TEXT, refunded BOOLEAN,
       created_at TIMESTAMPTZ DEFAULT NOW(), reviewed_at TIMESTAMPTZ
-    )\`);
+    )`);
   await db.query("ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payment_file_id TEXT");
   await db.query("ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS refunded BOOLEAN");
-  await db.query(\`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS support_messages (
       id SERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(user_id),
       message TEXT NOT NULL, reply TEXT, status TEXT NOT NULL DEFAULT 'pending',
       created_at TIMESTAMPTZ DEFAULT NOW()
-    )\`);
-  await db.query(\`
+    )`);
+  await db.query(`
     CREATE TABLE IF NOT EXISTS channels (
       id SERIAL PRIMARY KEY, channel_name TEXT NOT NULL,
       channel_link TEXT NOT NULL, channel_type TEXT NOT NULL
-    )\`);
-  await db.query(\`
+    )`);
+  await db.query(`
     CREATE TABLE IF NOT EXISTS admins (
       user_id BIGINT PRIMARY KEY, added_by BIGINT, created_at TIMESTAMPTZ DEFAULT NOW()
-    )\`);
-  await db.query(\`
+    )`);
+  await db.query(`
     CREATE TABLE IF NOT EXISTS user_states (
       user_id BIGINT PRIMARY KEY, state TEXT NOT NULL, data JSONB NOT NULL DEFAULT '{}'::jsonb,
       updated_at TIMESTAMPTZ DEFAULT NOW()
-    )\`);
+    )`);
   const defaults = {
     referral_reward: "0", minimum_withdrawal: "500", maximum_withdrawal: "0",
     withdrawal_fee: "0", bot_enabled: "true", payment_channel: ""
@@ -111,8 +111,8 @@ async function setting(key, fallback = "") {
   return r.rows[0]?.setting_value ?? fallback;
 }
 async function setSetting(key, value) {
-  await db.query(\`INSERT INTO settings(setting_key,setting_value) VALUES($1,$2)
-    ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value\`, [key, String(value)]);
+  await db.query(`INSERT INTO settings(setting_key,setting_value) VALUES($1,$2)
+    ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value`, [key, String(value)]);
 }
 async function admins() {
   const r = await db.query("SELECT user_id FROM admins");
@@ -126,8 +126,8 @@ async function sendAdmins(text, extra = {}) {
   }
 }
 async function stateSet(userId, state, data = {}) {
-  await db.query(\`INSERT INTO user_states(user_id,state,data) VALUES($1,$2,$3)
-    ON CONFLICT(user_id) DO UPDATE SET state=EXCLUDED.state,data=EXCLUDED.data,updated_at=NOW()\`,
+  await db.query(`INSERT INTO user_states(user_id,state,data) VALUES($1,$2,$3)
+    ON CONFLICT(user_id) DO UPDATE SET state=EXCLUDED.state,data=EXCLUDED.data,updated_at=NOW()`,
     [userId, state, JSON.stringify(data)]);
 }
 async function stateGet(userId) {
@@ -139,9 +139,9 @@ async function stateClear(userId) {
 }
 async function register(ctx) {
   const u = ctx.from;
-  await db.query(\`INSERT INTO users(user_id,username,first_name)
+  await db.query(`INSERT INTO users(user_id,username,first_name)
     VALUES($1,$2,$3) ON CONFLICT(user_id) DO UPDATE
-    SET username=EXCLUDED.username,first_name=EXCLUDED.first_name\`,
+    SET username=EXCLUDED.username,first_name=EXCLUDED.first_name`,
     [u.id, u.username || null, u.first_name || "User"]);
 }
 async function userRow(id) {
@@ -149,7 +149,7 @@ async function userRow(id) {
   return r.rows[0];
 }
 async function showMenu(ctx, edit = false) {
-  const text = "🎄 CHRISTMAS STAR\\n\\nWelcome! Choose an option below.";
+  const text = "🎄 CHRISTMAS STAR\n\nWelcome! Choose an option below.";
   if (edit && ctx.callbackQuery) {
     try { return await ctx.editMessageText(text, mainMenu); } catch {}
   }
@@ -164,7 +164,7 @@ async function ensureVerified(ctx) {
   return true;
 }
 function channelUsername(link) {
-  const m = String(link || "").match(/(?:t\\.me\\/|@)([A-Za-z0-9_]+)/);
+  const m = String(link || "").match(/(?:t\.me\/|@)([A-Za-z0-9_]+)/);
   return m ? "@" + m[1] : null;
 }
 async function notifyPaymentChannel(text) {
@@ -189,7 +189,7 @@ async function adminPanel(ctx, edit = false) {
   const keyboard = rows.map(row => row.map(label =>
     Markup.button.callback(label, "adm:" + label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""))
   ));
-  const text = "⚙️ CHRISTMAS STAR ADMIN PANEL\\n\\nSelect an administration option:";
+  const text = "⚙️ CHRISTMAS STAR ADMIN PANEL\n\nSelect an administration option:";
   if (edit && ctx.callbackQuery) {
     try { return await ctx.editMessageText(text, Markup.inlineKeyboard(keyboard)); } catch {}
   }
@@ -215,22 +215,22 @@ bot.start(async ctx => {
     await register(ctx);
     const args = (ctx.message.text || "").split(" ");
     const ref = args[1];
-    if (ref && /^\\d+$/.test(ref) && ref !== uid(ctx)) {
+    if (ref && /^\d+$/.test(ref) && ref !== uid(ctx)) {
       await db.query("UPDATE users SET referred_by=$1 WHERE user_id=$2 AND referred_by IS NULL", [ref, uid(ctx)]);
     }
     const joins = await db.query("SELECT * FROM channels WHERE channel_type='join' ORDER BY id");
     const normal = await db.query("SELECT * FROM channels WHERE channel_type='normal' ORDER BY id");
-    let message = "🎄 Welcome to Christmas Star!\\n\\nKindly join the following channels to access your main menu.\\n\\n";
+    let message = "🎄 Welcome to Christmas Star!\n\nKindly join the following channels to access your main menu.\n\n";
     const buttons = [];
     for (const c of joins.rows) {
-      message += "📢 " + c.channel_name + "\\n";
+      message += "📢 " + c.channel_name + "\n";
       buttons.push([Markup.button.url(c.channel_name, c.channel_link)]);
     }
-    if (!joins.rows.length) message += "Currently there are no channels listed below.\\n";
+    if (!joins.rows.length) message += "Currently there are no channels listed below.\n";
     if (normal.rows.length) {
-      message += "\\n📌 Other channels:\\n";
+      message += "\n📌 Other channels:\n";
       for (const c of normal.rows) {
-        message += "• " + c.channel_name + "\\n";
+        message += "• " + c.channel_name + "\n";
         buttons.push([Markup.button.url(c.channel_name, c.channel_link)]);
       }
     }
@@ -299,11 +299,11 @@ bot.action("dashboard", async ctx => {
   const u = await userRow(uid(ctx));
   const count = await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1", [uid(ctx)]);
   await ctx.reply(
-    "📊 YOUR DASHBOARD\\n\\n" +
-    "👤 Account: " + (u.username ? "@" + u.username : u.first_name) + "\\n" +
-    "⭐ Total balance: ₦" + money(u.balance) + "\\n" +
-    "👥 Total invites: " + count.rows[0].count + "\\n" +
-    "💳 Wallet: " + (u.wallet || "Wallet not set") + "\\n\\n" +
+    "📊 YOUR DASHBOARD\n\n" +
+    "👤 Account: " + (u.username ? "@" + u.username : u.first_name) + "\n" +
+    "⭐ Total balance: ₦" + money(u.balance) + "\n" +
+    "👥 Total invites: " + count.rows[0].count + "\n" +
+    "💳 Wallet: " + (u.wallet || "Wallet not set") + "\n\n" +
     "Refer more, earn more, withdraw more!",
     back()
   );
@@ -314,7 +314,7 @@ bot.action("wallet", async ctx => {
   if (!(await ensureVerified(ctx))) return;
   const u = await userRow(uid(ctx));
   if (u.wallet) {
-    await ctx.reply("💳 YOUR WALLET\\n\\nCurrent wallet:\\n" + u.wallet,
+    await ctx.reply("💳 YOUR WALLET\n\nCurrent wallet:\n" + u.wallet,
       Markup.inlineKeyboard([[Markup.button.callback("✏️ Change", "wallet_change")], [Markup.button.callback("⬅️ Back", "main_menu")]]));
   } else {
     await stateSet(uid(ctx), "wallet");
@@ -334,10 +334,10 @@ bot.action("tasks", async ctx => {
   const done = await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE", [uid(ctx)]);
   const rows = t.rows.map(x => [Markup.button.callback(x.title, "task:" + x.id)]);
   rows.push([Markup.button.callback("⬅️ Back", "main_menu")]);
-  await ctx.reply("🎯 DO TASKS, EARN MORE\\n\\nCompleted tasks: " + done.rows[0].count + "/" + t.rows.length +
-    (t.rows.length ? "\\n\\nSelect a task below:" : "\\n\\nThere are currently no available tasks."), Markup.inlineKeyboard(rows));
+  await ctx.reply("🎯 DO TASKS, EARN MORE\n\nCompleted tasks: " + done.rows[0].count + "/" + t.rows.length +
+    (t.rows.length ? "\n\nSelect a task below:" : "\n\nThere are currently no available tasks."), Markup.inlineKeyboard(rows));
 });
-bot.action(/^task:(\\d+)$/, async ctx => {
+bot.action(/^task:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await ensureVerified(ctx))) return;
   const r = await db.query("SELECT * FROM tasks WHERE id=$1 AND active=TRUE", [Number(ctx.match[1])]);
@@ -347,9 +347,9 @@ bot.action(/^task:(\\d+)$/, async ctx => {
   if (s.rows[0]?.status === "approved") return ctx.reply("✅ You have already completed this task.", back("tasks"));
   if (s.rows[0]?.status === "pending") return ctx.reply("⏳ Your screenshot is already awaiting admin review.", back("tasks"));
   await stateSet(uid(ctx), "task_proof", { taskId: task.id });
-  await ctx.reply("🎯 " + task.title + "\\n\\n" + task.description +
-    (task.link ? "\\n\\n🔗 " + task.link : "") +
-    "\\n\\nWhen you have completed the task, send your screenshot here.", back("tasks"));
+  await ctx.reply("🎯 " + task.title + "\n\n" + task.description +
+    (task.link ? "\n\n🔗 " + task.link : "") +
+    "\n\nWhen you have completed the task, send your screenshot here.", back("tasks"));
 });
 
 bot.action("referral", async ctx => {
@@ -359,17 +359,17 @@ bot.action("referral", async ctx => {
   const r = await db.query("SELECT username,first_name,verified FROM users WHERE referred_by=$1 ORDER BY created_at DESC", [uid(ctx)]);
   const me = await bot.telegram.getMe();
   const link = "https://t.me/" + me.username + "?start=" + uid(ctx);
-  await ctx.reply("👥 INVITE MORE, EARN MORE, WITHDRAW MORE\\n\\nTotal invites: " + r.rows.length +
-    "\\n\\nYour invite link:\\n" + link,
+  await ctx.reply("👥 INVITE MORE, EARN MORE, WITHDRAW MORE\n\nTotal invites: " + r.rows.length +
+    "\n\nYour invite link:\n" + link,
     Markup.inlineKeyboard([[Markup.button.callback("📊 Invite Statistics", "referral_stats")], [Markup.button.callback("⬅️ Back", "main_menu")]]));
 });
 bot.action("referral_stats", async ctx => {
   await ctx.answerCbQuery();
   if (!(await ensureVerified(ctx))) return;
   const r = await db.query("SELECT username,first_name,verified FROM users WHERE referred_by=$1 ORDER BY created_at DESC", [uid(ctx)]);
-  let msg = "📊 YOUR REFERRALS\\n\\n";
+  let msg = "📊 YOUR REFERRALS\n\n";
   if (!r.rows.length) msg += "You haven't invited anyone yet.";
-  else r.rows.forEach((u, i) => { msg += (i + 1) + ". " + (u.username ? "@" + u.username : u.first_name) + " — " + (u.verified ? "Joined" : "Not verified") + "\\n"; });
+  else r.rows.forEach((u, i) => { msg += (i + 1) + ". " + (u.username ? "@" + u.username : u.first_name) + " — " + (u.verified ? "Joined" : "Not verified") + "\n"; });
   await ctx.reply(msg, back("referral"));
 });
 
@@ -378,9 +378,9 @@ bot.action("statistics", async ctx => {
   if (!(await ensureVerified(ctx))) return;
   const u = await db.query("SELECT COUNT(*) AS n FROM users");
   const w = await db.query("SELECT COALESCE(SUM(payout_amount),0) AS paid,COUNT(*) FILTER(WHERE status='paid') AS count FROM withdrawals WHERE status='paid'");
-  await ctx.reply("📈 CHRISTMAS STAR STATISTICS\\n\\n👥 Total users: " + u.rows[0].n +
-    "\\n💸 Total withdrawn: ₦" + money(w.rows[0].paid) +
-    "\\n✅ Total paid: " + w.rows[0].count + "\\n\\nCreated by Elior", back());
+  await ctx.reply("📈 CHRISTMAS STAR STATISTICS\n\n👥 Total users: " + u.rows[0].n +
+    "\n💸 Total withdrawn: ₦" + money(w.rows[0].paid) +
+    "\n✅ Total paid: " + w.rows[0].count + "\n\nCreated by Elior", back());
 });
 
 bot.action("support", async ctx => {
@@ -398,12 +398,12 @@ bot.action("withdraw", async ctx => {
   const tasks = await db.query("SELECT COUNT(*) FROM tasks WHERE active=TRUE");
   const done = await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE", [uid(ctx)]);
   if (Number(done.rows[0].count) < Number(tasks.rows[0].count)) {
-    return ctx.reply("❌ You must complete all tasks before withdrawal.\\n\\nCurrent status: " + done.rows[0].count + " out of " + tasks.rows[0].count + " tasks completed.", back());
+    return ctx.reply("❌ You must complete all tasks before withdrawal.\n\nCurrent status: " + done.rows[0].count + " out of " + tasks.rows[0].count + " tasks completed.", back());
   }
   const u = await userRow(uid(ctx));
   if (!u.wallet) return ctx.reply("Wallet not set. Please set your wallet before withdrawing.", Markup.inlineKeyboard([[Markup.button.callback("Set wallet", "wallet")], [Markup.button.callback("⬅️ Back", "main_menu")]]));
   await stateSet(uid(ctx), "withdraw_amount");
-  await ctx.reply("💸 Enter the amount you want to withdraw.\\n\\nAvailable balance: ₦" + money(u.balance), back());
+  await ctx.reply("💸 Enter the amount you want to withdraw.\n\nAvailable balance: ₦" + money(u.balance), back());
 });
 
 async function createWithdrawal(ctx, amount) {
@@ -419,11 +419,11 @@ async function createWithdrawal(ctx, amount) {
   const payout = amount - fee;
   if (payout <= 0) return ctx.reply("The fee must be lower than the withdrawal amount.");
   await stateSet(uid(ctx), "withdraw_confirm", { amount, fee, payout });
-  await ctx.reply("🧾 CONFIRM WITHDRAWAL\\n\\nAmount requested: ₦" + money(amount) +
-    "\\nFee (" + feeRate + "%): ₦" + money(fee) +
-    "\\nAmount to be paid: ₦" + money(payout) +
-    "\\nWallet: " + u.wallet +
-    "\\n\\nConfirm this withdrawal request?",
+  await ctx.reply("🧾 CONFIRM WITHDRAWAL\n\nAmount requested: ₦" + money(amount) +
+    "\nFee (" + feeRate + "%): ₦" + money(fee) +
+    "\nAmount to be paid: ₦" + money(payout) +
+    "\nWallet: " + u.wallet +
+    "\n\nConfirm this withdrawal request?",
     Markup.inlineKeyboard([[Markup.button.callback("✅ Confirm", "withdraw_confirm"), Markup.button.callback("❌ Cancel", "withdraw_cancel")]]));
 }
 bot.action("withdraw_cancel", async ctx => {
@@ -443,8 +443,8 @@ bot.action("withdraw_confirm", async ctx => {
     const u = await client.query("SELECT balance,wallet FROM users WHERE user_id=$1 FOR UPDATE", [uid(ctx)]);
     if (!u.rows[0] || Number(u.rows[0].balance) < amount) throw new Error("Insufficient balance.");
     if (!u.rows[0].wallet) throw new Error("Wallet is not set.");
-    const ins = await client.query(\`INSERT INTO withdrawals(user_id,amount,fee,payout_amount,payout_channel)
-      VALUES($1,$2,$3,$4,$5) RETURNING id\`, [uid(ctx), amount, fee, payout, u.rows[0].wallet]);
+    const ins = await client.query(`INSERT INTO withdrawals(user_id,amount,fee,payout_amount,payout_channel)
+      VALUES($1,$2,$3,$4,$5) RETURNING id`, [uid(ctx), amount, fee, payout, u.rows[0].wallet]);
     request = ins.rows[0].id;
     await client.query("UPDATE users SET balance=balance-$1 WHERE user_id=$2", [amount, uid(ctx)]);
     await client.query("COMMIT");
@@ -457,12 +457,12 @@ bot.action("withdraw_confirm", async ctx => {
   await ctx.reply("✅ Withdrawal request #" + request + " placed successfully. It has been sent to the admin for review.", back());
   const u = await userRow(uid(ctx));
   await sendAdmins("🆕 NEW WITHDRAWAL REQUEST #" + request +
-    "\\nUser: " + (u.username ? "@" + u.username : u.first_name) +
-    "\\nUser ID: " + uid(ctx) +
-    "\\nAmount requested: ₦" + money(amount) +
-    "\\nFee: ₦" + money(fee) +
-    "\\nAmount to be paid: ₦" + money(payout) +
-    "\\nWallet: " + u.wallet,
+    "\nUser: " + (u.username ? "@" + u.username : u.first_name) +
+    "\nUser ID: " + uid(ctx) +
+    "\nAmount requested: ₦" + money(amount) +
+    "\nFee: ₦" + money(fee) +
+    "\nAmount to be paid: ₦" + money(payout) +
+    "\nWallet: " + u.wallet,
     Markup.inlineKeyboard([[Markup.button.callback("✅ Approve", "wd_approve:" + request), Markup.button.callback("❌ Decline", "wd_decline:" + request)]]));
 });
 
@@ -505,8 +505,8 @@ bot.action(/^adm:/, async ctx => {
   if (state === "menu") return showMenu(ctx);
   if (state === "view_users") {
     const r = await db.query("SELECT user_id,username,first_name,balance FROM users ORDER BY created_at DESC LIMIT 30");
-    let msg = "👥 RECENT USERS\\n\\n";
-    r.rows.forEach((u,i) => { msg += (i+1)+". "+(u.username ? "@"+u.username : u.first_name)+" | ID: "+u.user_id+" | ₦"+money(u.balance)+"\\n"; });
+    let msg = "👥 RECENT USERS\n\n";
+    r.rows.forEach((u,i) => { msg += (i+1)+". "+(u.username ? "@"+u.username : u.first_name)+" | ID: "+u.user_id+" | ₦"+money(u.balance)+"\n"; });
     return ctx.reply(msg, back("admin_back"));
   }
   if (state === "remove_join" || state === "remove_normal" || state === "remove_task" || state === "manage_admins" || state === "task_reward_choose") {
@@ -536,32 +536,32 @@ bot.action("admin_back", async ctx => {
   await adminPanel(ctx, true);
 });
 
-bot.action(/^admremove_channel:(\\d+)$/, async ctx => {
+bot.action(/^admremove_channel:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return;
   await db.query("DELETE FROM channels WHERE id=$1", [Number(ctx.match[1])]);
   await ctx.reply("Channel removed.", back("admin_back"));
 });
-bot.action(/^admremove_task:(\\d+)$/, async ctx => {
+bot.action(/^admremove_task:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return;
   await db.query("UPDATE tasks SET active=FALSE WHERE id=$1", [Number(ctx.match[1])]);
   await ctx.reply("Task removed from the active task list.", back("admin_back"));
 });
-bot.action(/^admtask_reward:(\\d+)$/, async ctx => {
+bot.action(/^admtask_reward:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return;
   await stateSet(uid(ctx), "set_task_reward", { taskId: Number(ctx.match[1]) });
   await ctx.reply("Enter the reward amount in naira for this task.", back("admin_back"));
 });
-bot.action(/^admremove_admin:(\\d+)$/, async ctx => {
+bot.action(/^admremove_admin:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!isOwner(ctx)) return ctx.reply("Only the bot owner can remove admins.");
   await db.query("DELETE FROM admins WHERE user_id=$1", [ctx.match[1]]);
   await ctx.reply("Admin removed.", back("admin_back"));
 });
 
-bot.action(/^wd_approve:(\\d+)$/, async ctx => {
+bot.action(/^wd_approve:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   const id = Number(ctx.match[1]);
@@ -570,7 +570,7 @@ bot.action(/^wd_approve:(\\d+)$/, async ctx => {
   await stateSet(uid(ctx), "withdraw_payment", { withdrawalId: id });
   await ctx.reply("Upload the payment screenshot/photo, or send the payment link as text. It will be delivered to the user.");
 });
-bot.action(/^wd_decline:(\\d+)$/, async ctx => {
+bot.action(/^wd_decline:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   const id = Number(ctx.match[1]);
@@ -579,7 +579,7 @@ bot.action(/^wd_decline:(\\d+)$/, async ctx => {
   await stateSet(uid(ctx), "withdraw_reason", { withdrawalId: id });
   await ctx.reply("Enter the reason for declining withdrawal #" + id + ".");
 });
-bot.action(/^wd_refund:(\\d+):(yes|no)$/, async ctx => {
+bot.action(/^wd_refund:(\d+):(yes|no)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return;
   const id = Number(ctx.match[1]), refund = ctx.match[2] === "yes";
@@ -600,13 +600,13 @@ bot.action(/^wd_refund:(\\d+):(yes|no)$/, async ctx => {
     return ctx.reply(e.message);
   } finally { client.release(); }
   await stateClear(uid(ctx));
-  const text = "❌ Your withdrawal of ₦" + money(w.amount) + " has been declined.\\nReason: " + s.data.reason +
-    (refund ? "\\nYour funds have been refunded." : "\\nYour funds have not been refunded.");
+  const text = "❌ Your withdrawal of ₦" + money(w.amount) + " has been declined.\nReason: " + s.data.reason +
+    (refund ? "\nYour funds have been refunded." : "\nYour funds have not been refunded.");
   await bot.telegram.sendMessage(String(w.user_id), text);
-  await notifyPaymentChannel("❌ NEW WITHDRAWAL REQUEST DECLINED\\nUser ID: "+w.user_id+
-    "\\nAmount requested: ₦"+money(w.amount)+"\\nFee: ₦"+money(w.fee)+
-    "\\nAmount to be paid: ₦"+money(w.payout_amount)+"\\nStatus: DECLINED\\nRefunded: "+(refund?"Yes":"No")+
-    "\\nBot: @"+(await bot.telegram.getMe()).username);
+  await notifyPaymentChannel("❌ NEW WITHDRAWAL REQUEST DECLINED\nUser ID: "+w.user_id+
+    "\nAmount requested: ₦"+money(w.amount)+"\nFee: ₦"+money(w.fee)+
+    "\nAmount to be paid: ₦"+money(w.payout_amount)+"\nStatus: DECLINED\nRefunded: "+(refund?"Yes":"No")+
+    "\nBot: @"+(await bot.telegram.getMe()).username);
   await ctx.reply("Withdrawal declined. User and payment channel notified.", back("admin_back"));
 });
 
@@ -624,8 +624,8 @@ bot.on("message", async ctx => {
       await ctx.reply("📩 Message sent successfully.");
       const u = await userRow(id);
       await sendAdmins("📩 NEW SUPPORT MESSAGE #"+r.rows[0].id+
-        "\\nName: "+u.first_name+"\\nUsername: "+(u.username ? "@"+u.username : "None")+
-        "\\nUser ID: "+id+"\\n\\n"+text,
+        "\nName: "+u.first_name+"\nUsername: "+(u.username ? "@"+u.username : "None")+
+        "\nUser ID: "+id+"\n\n"+text,
         Markup.inlineKeyboard([[Markup.button.callback("Reply", "support_reply:"+r.rows[0].id)]]));
       return;
     }
@@ -642,11 +642,11 @@ bot.on("message", async ctx => {
       const taskId = Number(s.data.taskId);
       const task = await db.query("SELECT title FROM tasks WHERE id=$1 AND active=TRUE", [taskId]);
       if (!task.rows.length) { await stateClear(id); return ctx.reply("This task is no longer available."); }
-      const r = await db.query(\`INSERT INTO task_submissions(user_id,task_id,status,proof_file_id)
+      const r = await db.query(`INSERT INTO task_submissions(user_id,task_id,status,proof_file_id)
         VALUES($1,$2,'pending',$3)
         ON CONFLICT(user_id,task_id) DO UPDATE SET status='pending',proof_file_id=EXCLUDED.proof_file_id,reviewed_by=NULL,reviewed_at=NULL,created_at=NOW()
         WHERE task_submissions.status='rejected'
-        RETURNING id\`, [id, taskId, fileId]);
+        RETURNING id`, [id, taskId, fileId]);
       if (!r.rows.length) return ctx.reply("You already submitted this task or it is awaiting review.");
       await stateClear(id);
       await ctx.reply("✅ Screenshot submitted successfully. It has been sent to the admin for review.");
@@ -654,9 +654,9 @@ bot.on("message", async ctx => {
       for (const a of await admins()) {
         try {
           await bot.telegram.sendPhoto(a, fileId, {
-            caption: "🎯 TASK SCREENSHOT SUBMISSION\\nTask: "+task.rows[0].title+
-              "\\nUser: "+(u.username ? "@"+u.username : u.first_name)+
-              "\\nUser ID: "+id+"\\nSubmission ID: "+r.rows[0].id,
+            caption: "🎯 TASK SCREENSHOT SUBMISSION\nTask: "+task.rows[0].title+
+              "\nUser: "+(u.username ? "@"+u.username : u.first_name)+
+              "\nUser ID: "+id+"\nSubmission ID: "+r.rows[0].id,
             ...Markup.inlineKeyboard([[Markup.button.callback("✅ Approve", "task_review:approve:"+r.rows[0].id), Markup.button.callback("❌ Reject", "task_review:reject:"+r.rows[0].id)]])
           });
         } catch (e) { console.error("Proof delivery:", e.message); }
@@ -717,7 +717,7 @@ bot.on("message", async ctx => {
       return ctx.reply("✅ Payment channel saved. Make sure the bot can post in that channel.");
     }
     if (s.state === "add_admin") {
-      if (!/^\\d+$/.test(text || "")) return ctx.reply("Send a numeric Telegram user ID.");
+      if (!/^\d+$/.test(text || "")) return ctx.reply("Send a numeric Telegram user ID.");
       if (OWNER_IDS.includes(text)) return ctx.reply("That user is already an owner.");
       await db.query("INSERT INTO admins(user_id,added_by) VALUES($1,$2) ON CONFLICT(user_id) DO NOTHING", [text,id]);
       await stateClear(id);
@@ -736,7 +736,7 @@ bot.on("message", async ctx => {
           sent++;
         } catch { failed++; }
       }
-      return ctx.reply("📢 Broadcast completed.\\nDelivered: "+sent+"\\nFailed: "+failed);
+      return ctx.reply("📢 Broadcast completed.\nDelivered: "+sent+"\nFailed: "+failed);
     }
     if (s.state === "withdraw_payment") {
       const wId = Number(s.data.withdrawalId);
@@ -751,13 +751,13 @@ bot.on("message", async ctx => {
         });
       } else if (text) {
         await db.query("UPDATE withdrawals SET status='paid',payment_link=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [text,wId]);
-        await bot.telegram.sendMessage(String(w.user_id), "✅ Your withdrawal of ₦"+money(w.amount)+" has been paid. Kindly check the payment link below:\\n"+text);
+        await bot.telegram.sendMessage(String(w.user_id), "✅ Your withdrawal of ₦"+money(w.amount)+" has been paid. Kindly check the payment link below:\n"+text);
       } else return ctx.reply("Send a payment link as text or upload a payment photo.");
       await db.query("UPDATE users SET total_withdrawals=total_withdrawals+$1 WHERE user_id=$2", [w.payout_amount,w.user_id]);
       await stateClear(id);
-      await notifyPaymentChannel("✅ NEW WITHDRAWAL PAID\\nUser ID: "+w.user_id+
-        "\\nAmount requested: ₦"+money(w.amount)+"\\nFee: ₦"+money(w.fee)+
-        "\\nAmount paid: ₦"+money(w.payout_amount)+"\\nStatus: PAID\\nBot: @"+(await bot.telegram.getMe()).username);
+      await notifyPaymentChannel("✅ NEW WITHDRAWAL PAID\nUser ID: "+w.user_id+
+        "\nAmount requested: ₦"+money(w.amount)+"\nFee: ₦"+money(w.fee)+
+        "\nAmount paid: ₦"+money(w.payout_amount)+"\nStatus: PAID\nBot: @"+(await bot.telegram.getMe()).username);
       return ctx.reply("✅ Payment recorded and user notified.");
     }
     if (s.state === "withdraw_reason") {
@@ -771,7 +771,7 @@ bot.on("message", async ctx => {
       const r = await db.query("SELECT * FROM support_messages WHERE id=$1", [supportId]);
       if (!r.rows.length) { await stateClear(id); return ctx.reply("Support message not found."); }
       await db.query("UPDATE support_messages SET reply=$1,status='replied' WHERE id=$2", [text,supportId]);
-      await bot.telegram.sendMessage(String(r.rows[0].user_id), "📩 Support reply:\\n\\n"+text);
+      await bot.telegram.sendMessage(String(r.rows[0].user_id), "📩 Support reply:\n\n"+text);
       await stateClear(id);
       return ctx.reply("Reply sent successfully.");
     }
@@ -781,13 +781,13 @@ bot.on("message", async ctx => {
   }
 });
 
-bot.action(/^support_reply:(\\d+)$/, async ctx => {
+bot.action(/^support_reply:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   await stateSet(uid(ctx), "support_reply", { supportId:Number(ctx.match[1]) });
   await ctx.reply("Type your reply to this support message.");
 });
-bot.action(/^task_review:(approve|reject):(\\d+)$/, async ctx => {
+bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   const decision = ctx.match[1], id = Number(ctx.match[2]);
@@ -795,8 +795,8 @@ bot.action(/^task_review:(approve|reject):(\\d+)$/, async ctx => {
   let sub, task;
   try {
     await client.query("BEGIN");
-    const r = await client.query(\`SELECT s.*,t.title,t.reward FROM task_submissions s
-      JOIN tasks t ON t.id=s.task_id WHERE s.id=$1 FOR UPDATE OF s\`, [id]);
+    const r = await client.query(`SELECT s.*,t.title,t.reward FROM task_submissions s
+      JOIN tasks t ON t.id=s.task_id WHERE s.id=$1 FOR UPDATE OF s`, [id]);
     if (!r.rows.length || r.rows[0].status !== "pending") throw new Error("Submission is no longer pending.");
     sub = r.rows[0]; task = r.rows[0];
     await client.query("UPDATE task_submissions SET status=$1,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3", [decision==="approve"?"approved":"rejected",uid(ctx),id]);
