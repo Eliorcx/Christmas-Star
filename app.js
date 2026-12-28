@@ -716,11 +716,15 @@ bot.on("message", async ctx => {
     if (s.state === "channel_join_link" || s.state === "channel_normal_link") {
       if (!text) return ctx.reply("Send a public channel @username/link or numeric channel ID.");
       const type = s.state === "channel_join_link" ? "join" : "normal";
-      try { await verifyBotChannelAdmin(text,false); }
-      catch(e) { return ctx.reply("❌ Bot admin check failed: "+e.message+"\\nAdd the bot as a channel administrator, then send the channel again."); }
+      if (type === "join") {
+        try { await verifyBotChannelAdmin(text,false); }
+        catch(e) { return ctx.reply("❌ Bot admin check failed: "+e.message+"\\nAdd the bot as a channel administrator, then send the channel link again."); }
+      }
       await db.query("INSERT INTO channels(channel_name,channel_link,channel_type) VALUES($1,$2,$3)",[s.data.name,text,type]);
       await stateClear(id);
-      return ctx.reply("✅ Channel added. Bot administrator access verified.");
+      return ctx.reply(type === "join"
+        ? "✅ For-join channel added. Bot administrator access verified."
+        : "✅ Normal channel added successfully.");
     }
     if (s.state === "task_title") {
       if (!text) return ctx.reply("Send a task title.");
@@ -893,6 +897,20 @@ async function start() {
   await init();
   await bot.launch();
   console.log("Christmas-Star bot is running.");
+
+  // Lightweight background heartbeat: verify database and Telegram connectivity.
+  const heartbeat = async () => {
+    try {
+      await db.query("SELECT 1");
+      const me = await bot.telegram.getMe();
+      console.log("Background heartbeat OK — database and Telegram connected as @"+me.username);
+    } catch (e) {
+      console.error("Background heartbeat failed:", e.message);
+    }
+  };
+  await heartbeat();
+  const heartbeatTimer = setInterval(heartbeat, 5 * 60 * 1000);
+  heartbeatTimer.unref?.();
 }
 start().catch(err => { console.error("Startup failed:", err); process.exit(1); });
 process.once("SIGINT", () => { bot.stop("SIGINT"); db.end(); });
