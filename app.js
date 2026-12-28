@@ -167,12 +167,45 @@ function channelUsername(link) {
   const m = String(link || "").match(/(?:t\.me\/|@)([A-Za-z0-9_]+)/);
   return m ? "@" + m[1] : null;
 }
+function channelTarget(value) {
+  const raw = String(value || "").trim();
+  if (/^-?\d+$/.test(raw)) return raw;
+  return channelUsername(raw);
+}
+async function verifyBotChannelAdmin(value, requirePosting = false) {
+  const target = channelTarget(value);
+  if (!target) throw new Error("Use a public channel @username/link or numeric channel ID. Private invite links cannot be checked.");
+  const me = await bot.telegram.getMe();
+  const member = await bot.telegram.getChatMember(target, me.id);
+  if (!["creator", "administrator"].includes(member.status)) throw new Error("The bot is not an administrator in that channel.");
+  if (requirePosting && member.status !== "creator" && member.can_post_messages === false) throw new Error("The bot cannot post messages in that channel.");
+  return target;
+}
 async function notifyPaymentChannel(text) {
   const target = await setting("payment_channel");
-  if (!target) return;
-  try { await bot.telegram.sendMessage(target, text); }
-  catch (e) { console.error("Payment channel notification failed:", e.message); }
+  if (!target) { console.error("Payment channel is not configured."); return false; }
+  try { await bot.telegram.sendMessage(channelTarget(target) || target, text); return true; }
+  catch (e) { console.error("Payment channel notification failed:", e.message); return false; }
 }
+async function showNextTaskSubmission(ctx) {
+  const r = await db.query(`SELECT s.id,s.user_id,s.proof_file_id,s.created_at,t.title,t.reward,u.username,u.first_name
+    FROM task_submissions s JOIN tasks t ON t.id=s.task_id JOIN users u ON u.user_id=s.user_id
+    WHERE s.status='pending' ORDER BY s.created_at ASC,s.id ASC LIMIT 1`);
+  if (!r.rows.length) return ctx.reply("✅ The task review queue is empty.", back("admin_back"));
+  const x = r.rows[0];
+  const count = await db.query("SELECT COUNT(*) FROM task_submissions WHERE status='pending'");
+  const caption = "🎯 TASK REVIEW QUEUE\\n\\nSubmission: #" + x.id +
+    "\\nPending in queue: " + count.rows[0].count + "\\nTask: " + x.title +
+    "\\nReward: ₦" + money(x.reward) + "\\nUser: " + (x.username ? "@" + x.username : x.first_name) +
+    "\\nUser ID: " + x.user_id + "\\nSubmitted: " + new Date(x.created_at).toLocaleString("en-NG");
+  return ctx.replyWithPhoto(x.proof_file_id, {caption,
+    ...Markup.inlineKeyboard([
+      [Markup.button.callback("✅ Approve","task_review:approve:"+x.id),Markup.button.callback("❌ Decline","task_review:reject:"+x.id)],
+      [Markup.button.callback("🔄 Refresh queue","task_queue"),Markup.button.callback("⚙️ Admin panel","admin_back")]
+    ])
+  });
+}
+
 async function adminPanel(ctx, edit = false) {
   const rows = [
     ["Add for-join channel", "Remove for-join channel"],
@@ -183,7 +216,8 @@ async function adminPanel(ctx, edit = false) {
     ["Set payment channel", "Set referral reward"],
     ["Start bot", "Stop bot"],
     ["Add admin", "Manage admins"],
-    ["Broadcast", "View users"],
+    ["Review task submissions", "Broadcast"],
+    ["View users"],
     ["Back to user menu"]
   ];
   const keyboard = rows.map(row => row.map(label =>
@@ -488,6 +522,7 @@ bot.action(/^adm:/, async ctx => {
     set_payment_channel: ["set_payment_channel", "Send the payment channel @username or channel link. The bot must be an administrator there."],
     set_referral_reward: ["set_referral", "Enter the referral reward amount in naira."],
     add_admin: ["add_admin", "Send the Telegram numeric user ID to add as an admin."],
+    review_task_submissions: ["task_queue", "Open pending task screenshot reviews."],
     broadcast: ["broadcast", "Send the broadcast message. Text and photos with captions are supported."],
     view_users: ["view_users", "Showing the latest registered users."],
     manage_admins: ["manage_admins", "Choose an admin to remove."],
@@ -498,6 +533,7 @@ bot.action(/^adm:/, async ctx => {
   const item = map[a];
   if (!item) return ctx.reply("Unknown admin option.");
   const [state, prompt] = item;
+  if (state === "task_queue") return showNextTaskSubmission(ctx);
   if (state === "toggle_bot") {
     await setSetting("bot_enabled", prompt);
     return ctx.reply(prompt === "true" ? "✅ Bot started." : "⏸ Bot stopped for users.");
@@ -649,18 +685,10 @@ bot.on("message", async ctx => {
         RETURNING id`, [id, taskId, fileId]);
       if (!r.rows.length) return ctx.reply("You already submitted this task or it is awaiting review.");
       await stateClear(id);
-      await ctx.reply("✅ Screenshot submitted successfully. It has been sent to the admin for review.");
-      const u = await userRow(id);
-      for (const a of await admins()) {
-        try {
-          await bot.telegram.sendPhoto(a, fileId, {
-            caption: "🎯 TASK SCREENSHOT SUBMISSION\nTask: "+task.rows[0].title+
-              "\nUser: "+(u.username ? "@"+u.username : u.first_name)+
-              "\nUser ID: "+id+"\nSubmission ID: "+r.rows[0].id,
-            ...Markup.inlineKeyboard([[Markup.button.callback("✅ Approve", "task_review:approve:"+r.rows[0].id), Markup.button.callback("❌ Reject", "task_review:reject:"+r.rows[0].id)]])
-          });
-        } catch (e) { console.error("Proof delivery:", e.message); }
-      }
+      await ctx.reply("✅ Screenshot submitted successfully. It has been added to the admin review queue.");
+      await sendAdmins("🎯 New task screenshot submitted.\\nSubmission ID: #"+r.rows[0].id+
+        "\\nTask: "+task.rows[0].title+"\\nUser ID: "+id+
+        "\\nOpen Admin Panel → Review task submissions.");
       return;
     }
     if (!admin) return;
@@ -671,12 +699,13 @@ bot.on("message", async ctx => {
       return ctx.reply("Now send the channel's public link or @username.");
     }
     if (s.state === "channel_join_link" || s.state === "channel_normal_link") {
-      if (!text) return ctx.reply("Send a valid channel link.");
+      if (!text) return ctx.reply("Send a public channel @username/link or numeric channel ID.");
       const type = s.state === "channel_join_link" ? "join" : "normal";
-      const name = s.data.name;
-      await db.query("INSERT INTO channels(channel_name,channel_link,channel_type) VALUES($1,$2,$3)", [name,text,type]);
+      try { await verifyBotChannelAdmin(text,false); }
+      catch(e) { return ctx.reply("❌ Bot admin check failed: "+e.message+"\\nAdd the bot as a channel administrator, then send the channel again."); }
+      await db.query("INSERT INTO channels(channel_name,channel_link,channel_type) VALUES($1,$2,$3)",[s.data.name,text,type]);
       await stateClear(id);
-      return ctx.reply("✅ Channel added successfully.");
+      return ctx.reply("✅ Channel added. Bot administrator access verified.");
     }
     if (s.state === "task_title") {
       if (!text) return ctx.reply("Send a task title.");
@@ -689,10 +718,15 @@ bot.on("message", async ctx => {
       return ctx.reply("Send the task link, or type NONE if no link is needed.");
     }
     if (s.state === "task_link") {
-      await db.query("INSERT INTO tasks(title,description,link,reward) VALUES($1,$2,$3,0)",
-        [s.data.title, s.data.description, text?.toUpperCase() === "NONE" ? null : text]);
+      await stateSet(id,"task_create_reward",{...s.data,link:text?.toUpperCase()==="NONE"?null:text});
+      return ctx.reply("Enter the reward amount in naira. The task will only become available after its reward is saved.");
+    }
+    if (s.state === "task_create_reward") {
+      const amount=Number(text);
+      if (!Number.isFinite(amount)||amount<0) return ctx.reply("Enter a valid non-negative reward amount.");
+      await db.query("INSERT INTO tasks(title,description,link,reward) VALUES($1,$2,$3,$4)",[s.data.title,s.data.description,s.data.link,amount]);
       await stateClear(id);
-      return ctx.reply("✅ Task created. Set its reward using Add task reward.");
+      return ctx.reply("✅ Task created and published.\\nReward: ₦"+money(amount));
     }
     if (s.state === "set_task_reward") {
       const amount = Number(text);
@@ -711,10 +745,13 @@ bot.on("message", async ctx => {
       return ctx.reply("✅ Setting saved successfully: "+n+(s.state==="set_fee"?"%":""));
     }
     if (s.state === "set_payment_channel") {
-      if (!text) return ctx.reply("Send the payment channel @username or link.");
-      await setSetting("payment_channel", text);
+      if (!text) return ctx.reply("Send a public payment channel @username/link or numeric channel ID.");
+      let target;
+      try { target=await verifyBotChannelAdmin(text,true); }
+      catch(e) { return ctx.reply("❌ Payment channel check failed: "+e.message+"\\nAdd the bot as an administrator with posting permission, then send it again."); }
+      await setSetting("payment_channel",target);
       await stateClear(id);
-      return ctx.reply("✅ Payment channel saved. Make sure the bot can post in that channel.");
+      return ctx.reply("✅ Payment channel saved. Bot admin and posting permissions verified.");
     }
     if (s.state === "add_admin") {
       if (!/^\d+$/.test(text || "")) return ctx.reply("Send a numeric Telegram user ID.");
@@ -787,29 +824,48 @@ bot.action(/^support_reply:(\d+)$/, async ctx => {
   await stateSet(uid(ctx), "support_reply", { supportId:Number(ctx.match[1]) });
   await ctx.reply("Type your reply to this support message.");
 });
-bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
+bot.action(/^task_review:(approve|reject):(\\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
-  const decision = ctx.match[1], id = Number(ctx.match[2]);
-  const client = await db.connect();
-  let sub, task;
+  const decision=ctx.match[1], id=Number(ctx.match[2]);
+  const client=await db.connect();
+  let sub,task,newBalance=null;
   try {
     await client.query("BEGIN");
-    const r = await client.query(`SELECT s.*,t.title,t.reward FROM task_submissions s
-      JOIN tasks t ON t.id=s.task_id WHERE s.id=$1 FOR UPDATE OF s`, [id]);
-    if (!r.rows.length || r.rows[0].status !== "pending") throw new Error("Submission is no longer pending.");
-    sub = r.rows[0]; task = r.rows[0];
-    await client.query("UPDATE task_submissions SET status=$1,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3", [decision==="approve"?"approved":"rejected",uid(ctx),id]);
-    if (decision === "approve") await client.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2", [task.reward,sub.user_id]);
+    const r=await client.query(`SELECT s.*,t.title,t.reward FROM task_submissions s
+      JOIN tasks t ON t.id=s.task_id WHERE s.id=$1 FOR UPDATE OF s`,[id]);
+    if (!r.rows.length||r.rows[0].status!=="pending") throw new Error("This screenshot was already reviewed.");
+    sub=r.rows[0]; task=r.rows[0];
+    await client.query("UPDATE task_submissions SET status=$1,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3",
+      [decision==="approve"?"approved":"rejected",uid(ctx),id]);
+    if (decision==="approve") {
+      const credit=await client.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2 RETURNING balance",[task.reward,sub.user_id]);
+      if (!credit.rows.length) throw new Error("User balance missing; approval rolled back.");
+      newBalance=credit.rows[0].balance;
+    }
     await client.query("COMMIT");
-  } catch (e) {
+  } catch(e) {
     await client.query("ROLLBACK");
-    return ctx.reply(e.message);
+    await ctx.reply(e.message);
+    return showNextTaskSubmission(ctx);
   } finally { client.release(); }
-  await bot.telegram.sendMessage(String(sub.user_id), decision==="approve"
-    ? "🎉 Your task screenshot was approved! ₦"+money(task.reward)+" has been added to your balance."
-    : "❌ Your task screenshot was not approved. You can review the instructions and submit a new screenshot.");
-  await ctx.reply(decision==="approve" ? "Task approved and reward credited." : "Task rejected. User can resubmit.");
+  try {
+    await bot.telegram.sendMessage(String(sub.user_id),decision==="approve"
+      ? "🎉 TASK APPROVED!\\n\\nTask: "+task.title+"\\nReward credited: ₦"+money(task.reward)+"\\nYour updated balance: ₦"+money(newBalance)
+      : "❌ Your task screenshot was declined.\\n\\nTask: "+task.title+"\\nYou may review the instructions and submit a new screenshot.");
+  } catch(e) { console.error("Task result notification failed:",e.message); }
+  try { await ctx.editMessageCaption("✅ REVIEWED — "+(decision==="approve"?"APPROVED":"DECLINED")+
+    "\\nSubmission #"+id+"\\nUser ID: "+sub.user_id+
+    (decision==="approve"?"\\nReward credited: ₦"+money(task.reward):""),{reply_markup:{inline_keyboard:[]}}); } catch {}
+  await ctx.reply(decision==="approve"
+    ? "✅ Approved. ₦"+money(task.reward)+" credited. User balance: ₦"+money(newBalance)+"."
+    : "❌ Declined. User notified.");
+  return showNextTaskSubmission(ctx);
+});
+bot.action("task_queue",async ctx=>{
+  await ctx.answerCbQuery();
+  if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
+  return showNextTaskSubmission(ctx);
 });
 
 bot.catch((err, ctx) => console.error("Bot error on update", ctx.update?.update_id, err));
