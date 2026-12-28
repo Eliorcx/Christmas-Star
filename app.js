@@ -273,8 +273,32 @@ async function getRequiredChannels(userId) {
   }
   return unique;
 }
+
+// Channels in active Auto Verify Tasks are access requirements too, but are
+// deliberately kept out of the initial /start compulsory-channel list.
+async function getAccessRequiredChannels(userId) {
+  const [visible, tasks] = await Promise.all([
+    getRequiredChannels(userId),
+    db.query("SELECT title,link FROM tasks WHERE active=TRUE AND verification_type='membership' ORDER BY id")
+  ]);
+  const all = [...visible];
+  for (const task of tasks.rows) {
+    if (!task.link) continue;
+    all.push({name: task.title || "Auto Verify Task Channel", link: task.link, type: "membership_task"});
+  }
+  const seen = new Set();
+  const unique = [];
+  for (const channel of all) {
+    const key = await canonicalChannelId(channel.link) || String(channel.link || "").trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(channel);
+  }
+  return unique;
+}
+
 async function missingRequiredChannels(userId) {
-  const required=await getRequiredChannels(userId),missing=[];
+  const required=await getAccessRequiredChannels(userId),missing=[];
   for(const channel of required){
     const target=channelTarget(channel.link);
     if(!target){missing.push({...channel,error:"This channel link cannot be checked."});continue;}
@@ -1530,7 +1554,7 @@ bot.on("chat_member", async ctx => {
       [String(update.chat.id),update.chat.title||update.chat.username||"Telegram channel",String(person.id),person.username||null,person.first_name||null,person.last_name||null,eventType,Number(update.date)]
     );
     console.log("Channel membership event recorded:",eventType,"user",person.id,"chat",update.chat.id);
-    const required=await getRequiredChannels(person.id);
+    const required=await getAccessRequiredChannels(person.id);
     let isRequired=false;
     for(const channel of required){
       try{
