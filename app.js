@@ -242,13 +242,11 @@ function channelButtonUrl(value) {
   return target&&target.startsWith("@")?"https://t.me/"+target.slice(1):null;
 }
 async function getRequiredChannels(userId) {
-  const [channels,tasks,payment]=await Promise.all([
+  const [channels,payment]=await Promise.all([
     db.query("SELECT channel_name,channel_link,channel_type FROM channels WHERE channel_type IN ('join','normal') ORDER BY id"),
-    db.query("SELECT t.title,t.link FROM tasks t WHERE t.active=TRUE AND t.verification_type='membership' AND EXISTS (SELECT 1 FROM task_submissions s WHERE s.task_id=t.id AND s.user_id=$1 AND s.status='approved') ORDER BY t.id",[userId]),
     setting("payment_channel","")
   ]);
   const all=channels.rows.map(x=>({name:x.channel_name,link:x.channel_link,type:x.channel_type}));
-  for(const t of tasks.rows) all.push({name:t.title,link:t.link,type:"task"});
   if(payment&&!all.some(x=>channelTarget(x.link)===channelTarget(payment))) all.push({name:"Payment Channel",link:payment,type:"payment"});
   const seen=new Set();
   return all.filter(x=>{const target=channelTarget(x.link)||String(x.link||"").trim();if(!target||seen.has(target))return false;seen.add(target);return true;});
