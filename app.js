@@ -253,6 +253,34 @@ async function adminStatsPage(ctx,type="all") {
     Markup.inlineKeyboard([[Markup.button.callback("Task statistics","admstats:tasks"),Markup.button.callback("Withdrawal statistics","admstats:withdrawals")],[Markup.button.callback("Referral statistics","admstats:referrals"),Markup.button.callback("Support statistics","admstats:support")],[Markup.button.callback("View users","adm:view_users"),Markup.button.callback("Admin panel","admin_back")]]));
 }
 
+
+async function adminUsersPage(ctx,page=0) {
+  const size=10,offset=Math.max(0,page)*size;
+  const r=await db.query("SELECT user_id,username,first_name,balance FROM users ORDER BY created_at DESC,user_id DESC LIMIT $1 OFFSET $2",[size+1,offset]);
+  const rows=r.rows.slice(0,size);
+  const keys=rows.map(u=>[Markup.button.callback((u.username?"@"+u.username:u.first_name||"User")+" · "+u.user_id,"admuser:"+u.user_id)]);
+  const nav=[];
+  if(page>0) nav.push(Markup.button.callback("⬅️ Previous","admusers:"+(page-1)));
+  if(r.rows.length>size) nav.push(Markup.button.callback("Next ➡️","admusers:"+(page+1)));
+  if(nav.length) keys.push(nav);
+  keys.push([Markup.button.callback("📊 Statistics","admstats:all"),Markup.button.callback("⚙️ Admin panel","admin_back")]);
+  return ctx.reply("👥 REGISTERED USERS\\nPage "+(page+1)+" — "+rows.length+" users shown.\\nSelect a user to inspect their account.",Markup.inlineKeyboard(keys));
+}
+async function adminUserDetails(ctx,id) {
+  const r=await db.query("SELECT * FROM users WHERE user_id=$1",[id]);
+  if(!r.rows.length) return ctx.reply("User not found.");
+  const u=r.rows[0];
+  const [refs,tasks,wd,sup]=await Promise.all([
+    db.query("SELECT COUNT(*) AS n FROM users WHERE referred_by=$1",[id]),
+    db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='approved') AS approved,COUNT(*) FILTER(WHERE status='pending') AS pending FROM task_submissions WHERE user_id=$1",[id]),
+    db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending,COUNT(*) FILTER(WHERE status='paid') AS paid,COALESCE(SUM(payout_amount) FILTER(WHERE status='paid'),0) AS payout FROM withdrawals WHERE user_id=$1",[id]),
+    db.query("SELECT COUNT(*) AS total FROM support_messages WHERE user_id=$1",[id])
+  ]);
+  const a=tasks.rows[0],w=wd.rows[0];
+  return ctx.reply("👤 USER DETAILS\\n\\nName: "+(u.first_name||"User")+"\\nUsername: "+(u.username?"@"+u.username:"Not set")+"\\nUser ID: "+u.user_id+"\\nJoined: "+(u.created_at?new Date(u.created_at).toLocaleString("en-NG"):"Unknown")+"\\nVerified: "+(u.verified?"Yes":"No")+"\\nBalance: ₦"+money(u.balance)+"\\nWallet: "+(u.wallet||"Not set")+"\\nTotal withdrawals: ₦"+money(u.total_withdrawals)+"\\n\\nReferrals: "+refs.rows[0].n+"\\nTask submissions: "+a.total+" (Approved: "+a.approved+", Pending: "+a.pending+")\\nWithdrawals: "+w.total+" (Pending: "+w.pending+", Paid: "+w.paid+")\\nTotal payout: ₦"+money(w.payout)+"\\nSupport messages: "+sup.rows[0].total,
+    Markup.inlineKeyboard([[Markup.button.callback("⬅️ Back to users","admusers:0"),Markup.button.callback("⚙️ Admin panel","admin_back")]]));
+}
+
 async function adminPanel(ctx, edit = false) {
   const rows = [
     ["Add for-join channel", "Remove for-join channel"],
@@ -592,12 +620,7 @@ bot.action(/^adm:/, async ctx => {
   }
   if (state === "menu") return showMenu(ctx);
   if (state === "statistics") return adminStatsPage(ctx,"all");
-  if (state === "view_users") {
-    const r = await db.query("SELECT user_id,username,first_name,balance FROM users ORDER BY created_at DESC LIMIT 30");
-    let msg = "👥 RECENT USERS\n\n";
-    r.rows.forEach((u,i) => { msg += (i+1)+". "+(u.username ? "@"+u.username : u.first_name)+" | ID: "+u.user_id+" | ₦"+money(u.balance)+"\n"; });
-    return ctx.reply(msg, back("admin_back"));
-  }
+  if (state === "view_users") return adminUsersPage(ctx,0);
   if (state === "remove_join" || state === "remove_normal" || state === "remove_task" || state === "manage_admins" || state === "task_reward_choose") {
     let r, buttons = [];
     if (state === "remove_join" || state === "remove_normal") {
@@ -623,6 +646,18 @@ bot.action(/^admstats:(all|tasks|withdrawals|referrals|support)$/,async ctx=>{
   await ctx.answerCbQuery();
   if(!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   return adminStatsPage(ctx,ctx.match[1]);
+});
+
+
+bot.action(/^admusers:(\d+)$/,async ctx=>{
+  await ctx.answerCbQuery();
+  if(!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
+  return adminUsersPage(ctx,Number(ctx.match[1]));
+});
+bot.action(/^admuser:(\d+)$/,async ctx=>{
+  await ctx.answerCbQuery();
+  if(!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
+  return adminUserDetails(ctx,ctx.match[1]);
 });
 
 bot.action("admin_back", async ctx => {
