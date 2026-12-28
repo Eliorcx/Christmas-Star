@@ -14,7 +14,7 @@ if (!DATABASE_URL) throw new Error("DATABASE_URL is missing.");
 const bot = new Telegraf(BOT_TOKEN);
 const db = new Pool({
   connectionString: DATABASE_URL,
-  ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized: false }
+  ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : false
 });
 
 const money = n => Number(n || 0).toLocaleString("en-NG", {
