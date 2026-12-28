@@ -37,12 +37,12 @@ const money = n => Number(n || 0).toLocaleString("en-NG", {
 });
 const uid = ctx => String(ctx.from.id);
 const isOwner = ctx => OWNER_IDS.includes(uid(ctx));
-const mainMenu = Markup.keyboard([
-  ["📊 Dashboard", "👥 Invite"],
-  ["💳 Wallet", "💸 Withdraw"],
-  ["🎯 Tasks", "📈 Statistics"],
-  ["📩 Support"]
-]).resize().persistent();
+const mainMenu = Markup.inlineKeyboard([
+  [Markup.button.callback("📊 Dashboard", "dashboard"), Markup.button.callback("👥 Invite", "referral")],
+  [Markup.button.callback("💳 Wallet", "wallet"), Markup.button.callback("💸 Withdraw", "withdraw")],
+  [Markup.button.callback("🎯 Tasks", "tasks"), Markup.button.callback("📈 Statistics", "statistics")],
+  [Markup.button.callback("📩 Support", "support")]
+]);
 const back = (target = "main_menu") => Markup.inlineKeyboard([
   [Markup.button.callback("⬅️ Back", target)]
 ]);
@@ -232,7 +232,7 @@ async function showNextSupport(ctx) {
   const r=await db.query("SELECT s.*,u.username,u.first_name FROM support_messages s JOIN users u ON u.user_id=s.user_id WHERE s.status='pending' ORDER BY s.created_at ASC,s.id ASC LIMIT 1");
   if(!r.rows.length) return ctx.reply("✅ The support queue is empty.",back("admin_back"));
   const x=r.rows[0],count=await db.query("SELECT COUNT(*) FROM support_messages WHERE status='pending'");
-  return ctx.reply("📩 SUPPORT QUEUE\n\nMessage: #"+x.id+"\nPending in queue: "+count.rows[0].count+"\nName: "+x.first_name+"\nUsername: "+(x.username?"@"+x.username:"None")+"\nUser ID: "+x.user_id+"\nReceived: "+new Date(x.created_at).toLocaleString("en-NG")+"\n\nMessage:\n"+x.message,Markup.inlineKeyboard([[Markup.button.callback("↩️ Reply","support_reply:"+x.id)],[Markup.button.callback("🔄 Refresh queue","support_queue"),Markup.button.callback("⚙️ Admin panel","admin_back")]]));
+  return ctx.reply("📩 SUPPORT QUEUE\n\nMessage: #"+x.id+"\nPending in queue: "+count.rows[0].count+"\nName: "+x.first_name+"\nUsername: "+(x.username?"@"+x.username:"None")+"\nUser ID: "+x.user_id+"\nReceived: "+new Date(x.created_at).toLocaleString("en-NG")+"\n\nMessage:\n"+x.message,Markup.inlineKeyboard([[Markup.button.callback("↩️ Reply","support_reply:"+x.id),Markup.button.callback("⏭ Ignore","support_ignore:"+x.id)],[Markup.button.callback("🔄 Refresh queue","support_queue"),Markup.button.callback("⚙️ Admin panel","admin_back")]]));
 }
 
 async function adminStatsPage(ctx,type="all") {
@@ -315,23 +315,21 @@ async function adminUserDetails(ctx,id) {
 
 async function adminPanel(ctx, edit = false) {
   const rows = [
-    ["Add for-join channel", "Remove for-join channel"],
-    ["Add task", "Add task reward"],
-    ["Remove task", "Add normal channel"],
-    ["Remove normal channel", "Set minimum withdrawal"],
-    ["Set maximum withdrawal", "Set fee"],
-    ["Set payment channel", "Set referral reward"],
-    ["Turn off withdrawals", "Turn on withdrawals"],
-    ["Start bot", "Stop bot"],
-    ["Add admin", "Manage admins"],
-    ["Review task submissions", "Review withdrawal requests"],
-    ["Review support messages", "Broadcast"],
-    ["View users", "Statistics"],
-    ["Back to user menu"]
+    [["Add for-join channel","add_for_join_channel"],["Remove for-join channel","remove_for_join_channel"]],
+    [["Add task","add_task"],["Add task reward","add_task_reward"]],
+    [["Remove task","remove_task"],["Add normal channel","add_normal_channel"]],
+    [["Remove normal channel","remove_normal_channel"],["Set minimum withdrawal","set_minimum_withdrawal"]],
+    [["Set maximum withdrawal","set_maximum_withdrawal"],["Set fee","set_fee"]],
+    [["Set payment channel","set_payment_channel"],["Set referral reward","set_referral_reward"]],
+    [["Turn off withdrawals","turn_off_withdrawals"],["Turn on withdrawals","turn_on_withdrawals"]],
+    [["Start bot","start_bot"],["Stop bot","stop_bot"]],
+    [["Add admin","add_admin"],["Manage admins","manage_admins"]],
+    [["Review task submissions","review_task_submissions"],["Review withdrawal requests","review_withdrawal_requests"]],
+    [["Review support messages","review_support_messages"],["Broadcast","broadcast"]],
+    [["View users","view_users"],["Statistics","statistics"]],
+    [["Back to user menu","back_to_user_menu"]]
   ];
-  const keyboard = rows.map(row => row.map(label =>
-    Markup.button.callback(label, "adm:" + label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""))
-  ));
+  const keyboard = rows.map(row => row.map(([label,action]) => Markup.button.callback(label, "adm:" + action)));
   const text = "⚙️ CHRISTMAS STAR ADMIN PANEL\n\nSelect an administration option:";
   if (edit && ctx.callbackQuery) {
     try { return await ctx.editMessageText(text, Markup.inlineKeyboard(keyboard)); } catch {}
@@ -621,23 +619,17 @@ bot.action("withdraw_confirm", async ctx => {
   await stateClear(uid(ctx));
   await ctx.reply("✅ Withdrawal request #" + request + " placed successfully. It has been sent to the admin for review.", back());
   const u = await userRow(uid(ctx));
-  await sendAdmins("🆕 NEW WITHDRAWAL REQUEST #" + request +
-    "\nUser: " + (u.username ? "@" + u.username : u.first_name) +
-    "\nUser ID: " + uid(ctx) +
-    "\nAmount requested: ₦" + money(amount) +
-    "\nFee: ₦" + money(fee) +
-    "\nAmount to be paid: ₦" + money(payout) +
-    "\nWallet: " + u.wallet + "\nOpen Admin Panel → Review withdrawal requests.");
+  // Withdrawal requests remain in the persistent sequential review queue.
 });
 
 bot.command("admin", async ctx => {
   if (!(await isAdmin(ctx))) return ctx.reply("❌ You are not authorized.");
   await adminPanel(ctx);
 });
-bot.action(/^adm:/, async ctx => {
+bot.action(/^adm:(.+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("❌ Unauthorized.");
-  const a = ctx.match[0].slice(4);
+  const a = ctx.match[1];
   const map = {
     add_for_join_channel: ["channel_join", "Send the channel name, then its public link or @username."],
     remove_for_join_channel: ["remove_join", "Choose a mandatory channel to remove."],
@@ -817,8 +809,6 @@ bot.on("message", async ctx => {
       const r=await db.query("INSERT INTO support_messages(user_id,message) VALUES($1,$2) RETURNING id",[id,text]);
       await stateClear(id);
       await ctx.reply("📩 Your support message has been sent. We will get back to you.");
-      const u=await userRow(id);
-      await sendAdmins("📩 NEW SUPPORT MESSAGE #"+r.rows[0].id+"\nFrom: "+(u.username?"@"+u.username:u.first_name)+"\nUser ID: "+id+"\n\n"+text+"\n\nSaved in the support queue.");
       return;
     }
     if (s.state === "wallet" || s.state === "withdraw_wallet_after_amount") {
@@ -848,9 +838,7 @@ bot.on("message", async ctx => {
       if (!r.rows.length) return ctx.reply("You already submitted this task or it is awaiting review.");
       await stateClear(id);
       await ctx.reply("✅ Screenshot submitted successfully. It has been added to the admin review queue.");
-      await sendAdmins("🎯 New task screenshot submitted.\\nSubmission ID: #"+r.rows[0].id+
-        "\\nTask: "+task.rows[0].title+"\\nUser ID: "+id+
-        "\\nOpen Admin Panel → Review task submissions.");
+      // Screenshot submissions remain in the persistent sequential review queue.
       return;
     }
     if (!admin) return;
@@ -974,9 +962,10 @@ bot.on("message", async ctx => {
         Markup.inlineKeyboard([[Markup.button.callback("Yes, refund", "wd_refund:"+s.data.withdrawalId+":yes"), Markup.button.callback("No refund", "wd_refund:"+s.data.withdrawalId+":no")]]));
     }
     if (s.state === "support_reply") {
+      if (!text) return ctx.reply("Type a text reply to the support message.");
       const supportId = Number(s.data.supportId);
-      const r = await db.query("SELECT * FROM support_messages WHERE id=$1", [supportId]);
-      if (!r.rows.length) { await stateClear(id); return ctx.reply("Support message not found."); }
+      const r = await db.query("SELECT * FROM support_messages WHERE id=$1 AND status='pending'", [supportId]);
+      if (!r.rows.length) { await stateClear(id); return ctx.reply("Support message not found or already handled."); }
       const updated=await db.query("UPDATE support_messages SET reply=$1,status='replied' WHERE id=$2 AND status='pending' RETURNING id", [text,supportId]);
       if(!updated.rows.length) { await stateClear(id); return ctx.reply("This support message was already handled."); }
       await bot.telegram.sendMessage(String(r.rows[0].user_id), "📩 Support reply:\n\n"+text);
@@ -997,6 +986,17 @@ bot.action(/^support_reply:(\d+)$/, async ctx => {
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   await stateSet(uid(ctx), "support_reply", { supportId:Number(ctx.match[1]) });
   await ctx.reply("Type your reply to this support message.");
+});
+bot.action(/^support_ignore:(\d+)$/, async ctx => {
+  await ctx.answerCbQuery();
+  if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
+  const supportId=Number(ctx.match[1]);
+  const r=await db.query("UPDATE support_messages SET status='ignored' WHERE id=$1 AND status='pending' RETURNING id",[supportId]);
+  if(!r.rows.length) return ctx.reply("This support request was already handled.");
+  const current=await stateGet(uid(ctx));
+  if(current?.state==="support_reply" && Number(current.data.supportId)===supportId) await stateClear(uid(ctx));
+  await ctx.reply("⏭ Support request ignored. Moving to the next request.");
+  return showNextSupport(ctx);
 });
 bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
