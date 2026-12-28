@@ -485,7 +485,8 @@ bot.action("tasks", async ctx => {
   if (!(await ensureVerified(ctx))) return;
   const t = await db.query("SELECT * FROM tasks WHERE active=TRUE ORDER BY id");
   const done = await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE", [uid(ctx)]);
-  const rows = t.rows.map(x => [Markup.button.callback(x.title, "task:" + x.id)]);
+  const rows = [];
+  for (let i = 0; i < t.rows.length; i += 2) rows.push(t.rows.slice(i, i + 2).map(x => Markup.button.callback(x.title, "task:" + x.id)));
   rows.push([Markup.button.callback("⬅️ Back", "main_menu")]);
   await ctx.reply("🎯 DO TASKS, EARN MORE\n\nCompleted tasks: " + done.rows[0].count + "/" + t.rows.length +
     (t.rows.length ? "\n\nSelect a task below:" : "\n\nThere are currently no available tasks."), Markup.inlineKeyboard(rows));
@@ -499,10 +500,25 @@ bot.action(/^task:(\d+)$/, async ctx => {
   const s = await db.query("SELECT status FROM task_submissions WHERE user_id=$1 AND task_id=$2", [uid(ctx), task.id]);
   if (s.rows[0]?.status === "approved") return ctx.reply("✅ You have already completed this task.", back("tasks"));
   if (s.rows[0]?.status === "pending") return ctx.reply("⏳ Your screenshot has already been submitted.", back("tasks"));
-  await stateSet(uid(ctx), "task_proof", { taskId: task.id });
-  await ctx.reply("🎯 " + task.title + "\n\n" + task.description +
+  return ctx.reply("🎯 " + task.title + "\n\n" + task.description +
     (task.link ? "\n\n🔗 " + task.link : "") +
-    "\n\nWhen you have completed the task, send your screenshot here.", back("tasks"));
+    "\n\nWhen you finish, tap the button below to submit your screenshot.",
+    Markup.inlineKeyboard([
+      [Markup.button.callback("📸 Submit Screenshot", "task_proof:" + task.id)],
+      [Markup.button.callback("⬅️ Back to Tasks", "tasks")]
+    ]));
+});
+bot.action(/^task_proof:(\d+)$/, async ctx => {
+  await ctx.answerCbQuery();
+  if (!(await ensureVerified(ctx))) return;
+  const taskId = Number(ctx.match[1]);
+  const task = await db.query("SELECT id FROM tasks WHERE id=$1 AND active=TRUE", [taskId]);
+  if (!task.rows.length) return ctx.reply("This task is no longer available.");
+  const existing = await db.query("SELECT status FROM task_submissions WHERE user_id=$1 AND task_id=$2", [uid(ctx), taskId]);
+  if (existing.rows[0]?.status === "approved") return ctx.reply("✅ You have already completed this task.");
+  if (existing.rows[0]?.status === "pending") return ctx.reply("⏳ Your screenshot has already been submitted.");
+  await stateSet(uid(ctx), "task_proof", { taskId });
+  return ctx.reply("📸 Please send your task screenshot as a photo.");
 });
 
 bot.action("referral", async ctx => {
@@ -853,7 +869,8 @@ bot.hears("🎯 Tasks", async ctx => {
   if (!(await ensureVerified(ctx))) return;
   const t=await db.query("SELECT * FROM tasks WHERE active=TRUE ORDER BY id");
   const done=await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE",[uid(ctx)]);
-  const rows=t.rows.map(x=>[Markup.button.callback(x.title,"task:"+x.id)]);
+  const rows=[];
+   for(let i=0;i<t.rows.length;i+=2) rows.push(t.rows.slice(i,i+2).map(x=>Markup.button.callback(x.title,"task:"+x.id)));
   rows.push([Markup.button.callback("⬅️ Main menu","main_menu")]);
   return ctx.reply("🎯 DO TASKS, EARN MORE\n\nCompleted tasks: "+done.rows[0].count+"/"+t.rows.length+
     (t.rows.length?"\n\nSelect a task below:":"\n\nThere are currently no available tasks."),Markup.inlineKeyboard(rows));
