@@ -505,11 +505,11 @@ bot.action("tasks", async ctx => {
   const rows = [];
   for (let i = 0; i < t.rows.length; i += 2) rows.push(t.rows.slice(i, i + 2).map(x => Markup.button.callback(x.title, "task:" + x.id)));
   rows.push([Markup.button.callback("⬅️ Back", "main_menu")]);
-  const status = t.rows.length ? "\\n\\nSelect a task below:" :
-    Number(total.rows[0].count) === 0 ? "\\n\\nThere are currently no available tasks." :
-    Number(pending.rows[0].count) > 0 ? "\\n\\nYou have submitted all currently available tasks. Your pending screenshots are awaiting review." :
-    "\\n\\nYou have completed all current tasks. Check back when new tasks are added.";
-  await ctx.reply("🎯 DO TASKS, EARN MORE\\n\\nCompleted tasks: " + done.rows[0].count + "/" + total.rows[0].count + status, Markup.inlineKeyboard(rows));
+  const status = t.rows.length ? "\n\nSelect a task below:" :
+    Number(total.rows[0].count) === 0 ? "\n\nThere are currently no available tasks." :
+    Number(pending.rows[0].count) > 0 ? "\n\nYou have submitted all currently available tasks. Your pending screenshots are awaiting review." :
+    "\n\nYou have completed all current tasks. Check back when new tasks are added.";
+  await ctx.reply("🎯 DO TASKS, EARN MORE\n\nCompleted tasks: " + done.rows[0].count + "/" + total.rows[0].count + status, Markup.inlineKeyboard(rows));
 });
 bot.action(/^task:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
@@ -662,10 +662,10 @@ bot.action("withdraw_confirm", async ctx => {
   const w = await db.query("SELECT * FROM withdrawals WHERE id=$1",[request]);
   if (w.rows.length) {
     const item = w.rows[0];
-    const message = "💸 NEW WITHDRAWAL REQUEST\\n\\nRequest: #"+item.id+
-      "\\nUser: "+requester+"\\nUser ID: "+item.user_id+
-      "\\nRequested: ⭐"+money(item.amount)+"\\nFee: ⭐"+money(item.fee)+
-      "\\nPayout: ⭐"+money(item.payout_amount)+"\\nWallet: "+item.payout_channel;
+    const message = "💸 NEW WITHDRAWAL REQUEST\n\nRequest: #"+item.id+
+      "\nUser: "+requester+"\nUser ID: "+item.user_id+
+      "\nRequested: ⭐"+money(item.amount)+"\nFee: ⭐"+money(item.fee)+
+      "\nPayout: ⭐"+money(item.payout_amount)+"\nWallet: "+item.payout_channel;
     await sendAdminNotification(adminId => bot.telegram.sendMessage(adminId,message,
       Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+item.id),Markup.button.callback("❌ Decline","wd_decline:"+item.id)]])));
   }
@@ -911,11 +911,11 @@ bot.hears("🎯 Tasks", async ctx => {
   const rows=[];
   for(let i=0;i<t.rows.length;i+=2) rows.push(t.rows.slice(i,i+2).map(x=>Markup.button.callback(x.title,"task:"+x.id)));
   rows.push([Markup.button.callback("⬅️ Main menu","main_menu")]);
-  const status=t.rows.length?"\\n\\nSelect a task below:":
-    Number(total.rows[0].count)===0?"\\n\\nThere are currently no available tasks.":
-    Number(pending.rows[0].count)>0?"\\n\\nYou have submitted all currently available tasks. Your pending screenshots are awaiting review.":
-    "\\n\\nYou have completed all current tasks. Check back when new tasks are added.";
-  return ctx.reply("🎯 DO TASKS, EARN MORE\\n\\nCompleted tasks: "+done.rows[0].count+"/"+total.rows[0].count+status,Markup.inlineKeyboard(rows));
+  const status=t.rows.length?"\n\nSelect a task below:":
+    Number(total.rows[0].count)===0?"\n\nThere are currently no available tasks.":
+    Number(pending.rows[0].count)>0?"\n\nYou have submitted all currently available tasks. Your pending screenshots are awaiting review.":
+    "\n\nYou have completed all current tasks. Check back when new tasks are added.";
+  return ctx.reply("🎯 DO TASKS, EARN MORE\n\nCompleted tasks: "+done.rows[0].count+"/"+total.rows[0].count+status,Markup.inlineKeyboard(rows));
 });
 bot.hears("📈 Statistics", async ctx => {
   await clearAbandonedWithdrawalPrompt(ctx);
@@ -945,10 +945,10 @@ bot.on("message", async ctx => {
       await ctx.reply("✅ Message sent successfully.");
       const sender = await userRow(id);
       const senderName = sender.username ? "@"+sender.username : (sender.first_name || "Telegram user");
-      const supportMessage = "📩 NEW SUPPORT MESSAGE\\n\\nMessage: #"+r.rows[0].id+
-        "\\nName: "+senderName+"\\nUser ID: "+id+
-        "\\nReceived: "+new Date().toLocaleString("en-NG")+
-        "\\n\\nMessage:\\n"+text;
+      const supportMessage = "📩 NEW SUPPORT MESSAGE\n\nMessage: #"+r.rows[0].id+
+        "\nName: "+senderName+"\nUser ID: "+id+
+        "\nReceived: "+new Date().toLocaleString("en-NG")+
+        "\n\nMessage:\n"+text;
       await sendAdminNotification(adminId => bot.telegram.sendMessage(adminId,supportMessage,
         Markup.inlineKeyboard([[Markup.button.callback("↩️ Reply","support_reply:"+r.rows[0].id),Markup.button.callback("⏭ Ignore","support_ignore:"+r.rows[0].id)]])));
       return;
