@@ -70,6 +70,7 @@ async function init() {
       active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW()
     )`);
   await db.query("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reward NUMERIC(20,2) NOT NULL DEFAULT 0");
+  await db.query("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verification_type TEXT NOT NULL DEFAULT 'screenshot'");
   await db.query(`
     CREATE TABLE IF NOT EXISTS task_submissions (
       id SERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(user_id),
@@ -174,11 +175,10 @@ async function showMenu(ctx) {
   return ctx.reply("🎄 CHRISTMAS STAR\n\nWelcome! Choose an option below.", mainMenu);
 }
 async function ensureVerified(ctx) {
-  const u = await userRow(uid(ctx));
-  if (!u?.verified) {
-    await ctx.reply("Please join the required channels and tap I have joined first.");
-    return false;
-  }
+  const u=await userRow(uid(ctx));
+  if(!u?.verified){await showMembershipPrompt(ctx,await missingRequiredChannels(uid(ctx)));return false;}
+  const missing=await missingRequiredChannels(uid(ctx));
+  if(missing.length){await showMembershipPrompt(ctx,missing);return false;}
   return true;
 }
 function channelUsername(link) {
@@ -198,6 +198,46 @@ async function verifyBotChannelAdmin(value, requirePosting = false) {
   if (!["creator", "administrator"].includes(member.status)) throw new Error("The bot is not an administrator in that channel.");
   if (requirePosting && member.status !== "creator" && member.can_post_messages === false) throw new Error("The bot cannot post messages in that channel.");
   return target;
+}
+function channelButtonUrl(value) {
+  const raw=String(value||"").trim();
+  if(/^https?:\/\//i.test(raw)) return raw;
+  if(/^@[A-Za-z0-9_]+$/.test(raw)) return "https://t.me/"+raw.slice(1);
+  const target=channelTarget(raw);
+  return target&&target.startsWith("@")?"https://t.me/"+target.slice(1):null;
+}
+async function getRequiredChannels(userId) {
+  const [channels,tasks,payment]=await Promise.all([
+    db.query("SELECT channel_name,channel_link,channel_type FROM channels WHERE channel_type IN ('join','normal') ORDER BY id"),
+    db.query("SELECT t.title,t.link FROM tasks t WHERE t.active=TRUE AND t.verification_type='membership' AND EXISTS (SELECT 1 FROM task_submissions s WHERE s.task_id=t.id AND s.user_id=$1 AND s.status='approved') ORDER BY t.id",[userId]),
+    setting("payment_channel","")
+  ]);
+  const all=channels.rows.map(x=>({name:x.channel_name,link:x.channel_link,type:x.channel_type}));
+  for(const t of tasks.rows) all.push({name:t.title,link:t.link,type:"task"});
+  if(payment&&!all.some(x=>channelTarget(x.link)===channelTarget(payment))) all.push({name:"Payment Channel",link:payment,type:"payment"});
+  const seen=new Set();
+  return all.filter(x=>{const target=channelTarget(x.link)||String(x.link||"").trim();if(!target||seen.has(target))return false;seen.add(target);return true;});
+}
+async function missingRequiredChannels(userId) {
+  const required=await getRequiredChannels(userId),missing=[];
+  for(const channel of required){
+    const target=channelTarget(channel.link);
+    if(!target){missing.push({...channel,error:"This channel link cannot be checked."});continue;}
+    try{
+      const member=await bot.telegram.getChatMember(target,userId);
+      const joined=["creator","administrator","member"].includes(member.status)||(member.status==="restricted"&&member.is_member===true);
+      if(!joined)missing.push(channel);
+    }catch(e){console.error("Required channel membership check failed:",channel.name,e.message);missing.push({...channel,error:"Membership could not be verified."});}
+  }
+  return missing;
+}
+async function showMembershipPrompt(ctx,missing){
+  const items=missing||[];
+  let message=items.length?"⚠️ You have left one or more required channels.\n\nKindly join back to continue:":"Please join the required channels, then tap I have joined to continue.";
+  const buttons=[];
+  for(const item of items){const url=channelButtonUrl(item.link);if(url)buttons.push([Markup.button.url("📢 "+item.name,url)]);else message+="\n\n"+item.name+": "+item.link+"\nKindly join back to continue.";}
+  buttons.push([Markup.button.callback("✅ I have joined","verify_join")]);
+  return ctx.reply(message,Markup.inlineKeyboard(buttons));
 }
 async function notifyPaymentChannel(text) {
   const target = await setting("payment_channel");
@@ -328,20 +368,19 @@ async function adminUserDetails(ctx,id) {
 async function adminPanel(ctx, edit = false) {
   const rows = [
     [["Add for-join channel","add_for_join_channel"],["Remove for-join channel","remove_for_join_channel"]],
-    [["Add task","add_task"],["Add task reward","add_task_reward"]],
+    [["Add task","add_task"],["Auto Verify Task","add_auto_verify_task"]],
+    [["Add task reward","add_task_reward"],["Remove task","remove_task"]],
     [["Add balance","add_balance"],["Remove balance","remove_balance"]],
-    [["Remove task","remove_task"],["Add normal channel","add_normal_channel"]],
-    [["Remove normal channel","remove_normal_channel"],["Set minimum withdrawal","set_minimum_withdrawal"]],
-    [["Set maximum withdrawal","set_maximum_withdrawal"],["Set fee","set_fee"]],
-    [["Set payment channel","set_payment_channel"],["Set referral reward","set_referral_reward"]],
-    [["Turn off withdrawals","turn_off_withdrawals"],["Turn on withdrawals","turn_on_withdrawals"]],
-    [["Start bot","start_bot"],["Stop bot","stop_bot"]],
-    [["Add admin","add_admin"],["Manage admins","manage_admins"]],
-    [["Review task submissions","review_task_submissions"],["Review withdrawal requests","review_withdrawal_requests"]],
-    [["Review support messages","review_support_messages"],["Broadcast","broadcast"]],
-    [["View users","view_users"],["Statistics","statistics"]],
-    [["Back to user menu","back_to_user_menu"]]
-  ];
+    [["Add normal channel","add_normal_channel"],["Remove normal channel","remove_normal_channel"]],
+    [["Set minimum withdrawal","set_minimum_withdrawal"],["Set maximum withdrawal","set_maximum_withdrawal"]],
+    [["Set fee","set_fee"],["Set payment channel","set_payment_channel"]],
+    [["Set referral reward","set_referral_reward"],["Turn off withdrawals","turn_off_withdrawals"]],
+    [["Turn on withdrawals","turn_on_withdrawals"],["Start bot","start_bot"]],
+    [["Stop bot","stop_bot"],["Add admin","add_admin"]],
+    [["Manage admins","manage_admins"],["Review task submissions","review_task_submissions"]],
+    [["Review withdrawal requests","review_withdrawal_requests"],["Review support messages","review_support_messages"]],
+    [["Broadcast","broadcast"],["View users","view_users"]],
+    [["Statistics","statistics"],["Back to user menu","back_to_user_menu"]]  ];
   const keyboard = rows.map(row => row.map(([label,action]) => Markup.button.callback(label, "adm:" + action)));
   const text = "⚙️ CHRISTMAS STAR ADMIN PANEL\n\nSelect an administration option:";
   if (edit && ctx.callbackQuery) {
@@ -356,6 +395,11 @@ bot.use(async (ctx, next) => {
       if (ctx.callbackQuery) await ctx.answerCbQuery("The bot is temporarily stopped.", { show_alert: true });
       else if (ctx.message) await ctx.reply("⏸ Christmas-Star is temporarily unavailable. Please try again later.");
       return;
+    }
+    if(ctx.from&&!(await isAdmin(ctx))){
+      const isStart=!!ctx.message?.text&&/^\/start(?:\s|$)/.test(ctx.message.text);
+      const isVerify=ctx.callbackQuery?.data==="verify_join";
+      if(!isStart&&!isVerify){const user=await userRow(uid(ctx));if(user){const missing=await missingRequiredChannels(uid(ctx));if(!user.verified||missing.length){if(ctx.callbackQuery)await ctx.answerCbQuery("Please join back to the required channels.",{show_alert:true});await showMembershipPrompt(ctx,missing);return;}}}
     }
     return next();
   } catch (e) {
@@ -372,27 +416,13 @@ bot.start(async ctx => {
     if (ref && /^\d+$/.test(ref) && ref !== uid(ctx)) {
       await db.query("UPDATE users SET referred_by=$1 WHERE user_id=$2 AND referred_by IS NULL", [ref, uid(ctx)]);
     }
-    const joins = await db.query("SELECT * FROM channels WHERE channel_type='join' ORDER BY id");
-    const normal = await db.query("SELECT * FROM channels WHERE channel_type='normal' ORDER BY id");
-    let message = "🎄 Welcome to Christmas Star!\n\nKindly join the following channels to access your main menu.\n\n";
-    const buttons = [];
-    const addChannelButton = button => {
-      const lastRow = buttons[buttons.length - 1];
-      if (!lastRow || lastRow.length >= 2) buttons.push([button]);
-      else lastRow.push(button);
-    };
-    for (const c of joins.rows) {
-      addChannelButton(Markup.button.url(c.channel_name, c.channel_link));
-    }
-    if (!joins.rows.length) message += "Currently there are no channels listed below.\n";
-    if (normal.rows.length) {
-      message += "\n📌 Other channels:\n";
-      for (const c of normal.rows) {
-        addChannelButton(Markup.button.url(c.channel_name, c.channel_link));
-      }
-    }
-    buttons.push([Markup.button.callback("✅ I have joined", "verify_join")]);
-    await ctx.reply(message, Markup.inlineKeyboard(buttons));
+    const required=await getRequiredChannels(uid(ctx));
+    let message="🎄 Welcome to Christmas Star!\n\nKindly join all the channels below to access your main menu.\n";
+    const buttons=[];
+    for(const c of required){const url=channelButtonUrl(c.link);if(url)buttons.push(Markup.button.url(c.name,url));else message+="\n"+c.name+": "+c.link;}
+    if(!required.length)message+="\n\nCurrently there are no channels listed below.";
+    const rows=[];for(let i=0;i<buttons.length;i+=2)rows.push(buttons.slice(i,i+2));
+    rows.push([Markup.button.callback("✅ I have joined","verify_join")]);    await ctx.reply(message, Markup.inlineKeyboard(buttons));
   } catch (e) {
     console.error("Start:", e);
     await ctx.reply("Unable to open the bot right now. Please try again.");
@@ -402,20 +432,8 @@ bot.start(async ctx => {
 bot.action("verify_join", async ctx => {
   await ctx.answerCbQuery();
   try {
-    const joins = await db.query("SELECT * FROM channels WHERE channel_type='join'");
-    for (const c of joins.rows) {
-      const chat = channelTarget(c.channel_link);
-      if (!chat) return ctx.reply("The admin has configured an invalid channel link. Please contact support.");
-      try {
-        const m = await ctx.telegram.getChatMember(chat, ctx.from.id);
-        if (!["creator", "administrator", "member"].includes(m.status)) {
-          return ctx.reply("❌ Please join " + c.channel_name + " before continuing.");
-        }
-      } catch (e) {
-        console.error("Join verification:", e.message);
-        return ctx.reply("I couldn't verify " + c.channel_name + ". Please contact support.");
-      }
-    }
+    const missing=await missingRequiredChannels(uid(ctx));
+    if(missing.length)return showMembershipPrompt(ctx,missing);
     const previousUser=await userRow(uid(ctx));
     if(previousUser?.verified) return showMenu(ctx);
     await db.query("UPDATE users SET verified=TRUE WHERE user_id=$1", [uid(ctx)]);
@@ -520,6 +538,7 @@ bot.action(/^task:(\d+)$/, async ctx => {
   const s = await db.query("SELECT status FROM task_submissions WHERE user_id=$1 AND task_id=$2", [uid(ctx), task.id]);
   if (s.rows[0]?.status === "approved") return ctx.reply("✅ You have already completed this task.", back("tasks"));
   if (s.rows[0]?.status === "pending") return ctx.reply("⏳ Your screenshot has already been submitted.", back("tasks"));
+  if(task.verification_type==="membership") return ctx.reply("🎯 "+task.title+"\n\n"+task.description+(task.link?"\n\n🔗 "+task.link:"")+"\n\nJoin the channel, then tap Done. Your membership will be checked automatically.",Markup.inlineKeyboard([[Markup.button.callback("✅ Done","auto_task_done:"+task.id)],[Markup.button.callback("⬅️ Back to Tasks","tasks")]]));
   return ctx.reply("🎯 " + task.title + "\n\n" + task.description +
     (task.link ? "\n\n🔗 " + task.link : "") +
     "\n\nWhen you finish, tap the button below to submit your screenshot.",
@@ -527,6 +546,37 @@ bot.action(/^task:(\d+)$/, async ctx => {
       [Markup.button.callback("📸 Submit Screenshot", "task_proof:" + task.id)],
       [Markup.button.callback("⬅️ Back to Tasks", "tasks")]
     ]));
+});
+bot.action(/^auto_task_done:(\d+)$/,async ctx=>{
+  await ctx.answerCbQuery();
+  if(!(await ensureVerified(ctx)))return;
+  const taskId=Number(ctx.match[1]);
+  const found=await db.query("SELECT * FROM tasks WHERE id=$1 AND active=TRUE AND verification_type='membership'",[taskId]);
+  if(!found.rows.length)return ctx.reply("This auto verify task is no longer available.");
+  const task=found.rows[0],target=channelTarget(task.link);
+  if(!target)return ctx.reply("The task channel link cannot be verified. Please contact support.");
+  try{
+    const member=await ctx.telegram.getChatMember(target,ctx.from.id);
+    const joined=["creator","administrator","member"].includes(member.status)||(member.status==="restricted"&&member.is_member===true);
+    if(!joined)return ctx.reply("❌ You are not a member of this task channel yet.\n\nKindly join the channel below, then tap Done again.\n"+task.link);
+  }catch(e){console.error("Auto task membership check:",e.message);return ctx.reply("I couldn't verify your membership right now. Please make sure the bot is an administrator in the task channel and try again.");}
+  const client=await db.connect();
+  try{
+    await client.query("BEGIN");
+    const user=await client.query("SELECT balance FROM users WHERE user_id=$1 FOR UPDATE",[uid(ctx)]);
+    const lockedTask=await client.query("SELECT reward FROM tasks WHERE id=$1 AND active=TRUE AND verification_type='membership' FOR UPDATE",[taskId]);
+    if(!user.rows.length||!lockedTask.rows.length){await client.query("ROLLBACK");return ctx.reply("This task or user account is no longer available.");}
+    const prior=await client.query("SELECT status FROM task_submissions WHERE user_id=$1 AND task_id=$2 FOR UPDATE",[uid(ctx),taskId]);
+    if(prior.rows[0]?.status==="approved"){await client.query("COMMIT");return ctx.reply("✅ You have already completed this task.",back("tasks"));}
+    if(prior.rows[0]?.status==="pending"){await client.query("COMMIT");return ctx.reply("Your task is already awaiting review.",back("tasks"));}
+    const saved=await client.query("INSERT INTO task_submissions(user_id,task_id,status,reviewed_at) VALUES($1,$2,'approved',NOW()) ON CONFLICT(user_id,task_id) DO UPDATE SET status='approved',proof_file_id=NULL,reviewed_at=NOW(),rejection_reason=NULL WHERE task_submissions.status='rejected' RETURNING id",[uid(ctx),taskId]);
+    if(!saved.rows.length){await client.query("COMMIT");return ctx.reply("✅ You have already completed this task.",back("tasks"));}
+    const reward=Number(lockedTask.rows[0].reward);
+    const balance=await client.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2 RETURNING balance",[reward,uid(ctx)]);
+    await client.query("COMMIT");
+    return ctx.reply("🎉 TASK COMPLETED SUCCESSFULLY!\n\nTask: "+task.title+"\nReward credited: ⭐"+money(reward)+"\nYour updated balance: ⭐"+money(balance.rows[0].balance),back("tasks"));
+  }catch(e){await client.query("ROLLBACK");console.error("Auto verify task completion:",e);return ctx.reply("Unable to complete this task right now. Please try again.");}
+  finally{client.release();}
 });
 bot.action(/^task_proof:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
@@ -685,6 +735,7 @@ bot.action(/^adm:(.+)$/, async ctx => {
     add_normal_channel: ["channel_normal", "Enter the channel title. This is the display name that will appear in the bot and statistics."],
     remove_normal_channel: ["remove_normal", "Choose a normal channel to remove."],
     add_task: ["task_title", "Send the new task title."],
+    add_auto_verify_task: ["auto_task_title", "Enter the auto verify task title."],
     add_task_reward: ["task_reward_choose", "Choose the task whose reward you want to set."],
     add_balance: ["balance_add_user", "Enter the Telegram user ID to add Stars to."],
     remove_balance: ["balance_remove_user", "Enter the Telegram user ID to remove Stars from."],
@@ -1001,16 +1052,17 @@ bot.on("message", async ctx => {
     if (s.state === "channel_join_link" || s.state === "channel_normal_link") {
       if (!text) return ctx.reply("Send a public channel @username/link or numeric channel ID.");
       const type = s.state === "channel_join_link" ? "join" : "normal";
-      if (type === "join") {
-        try { await verifyBotChannelAdmin(text,false); }
-        catch(e) { return ctx.reply("❌ Bot admin check failed: "+e.message+"\nAdd the bot as a channel administrator, then send the channel link again."); }
-      }
+      try { await verifyBotChannelAdmin(text,false); }
+      catch(e) { return ctx.reply("❌ Bot admin check failed: "+e.message+"\nAdd the bot as a channel administrator, then send the channel link again."); }
       await db.query("INSERT INTO channels(channel_name,channel_link,channel_type) VALUES($1,$2,$3)",[s.data.name,text,type]);
       await stateClear(id);
       return ctx.reply(type === "join"
         ? "✅ For-join channel added. Bot administrator access verified."
         : "✅ Normal channel added successfully.");
     }
+    if(s.state==="auto_task_title"){if(!text)return ctx.reply("Send an auto verify task title.");await stateSet(id,"auto_task_description",{title:text});return ctx.reply("Enter the task description and instructions.");}
+    if(s.state==="auto_task_description"){if(!text)return ctx.reply("Send the task description.");await stateSet(id,"auto_task_link",{...s.data,description:text});return ctx.reply("Enter the public channel link or @username. The bot must be an administrator in that channel.");}
+    if(s.state==="auto_task_link"){if(!text)return ctx.reply("Enter a public channel link or @username.");try{await verifyBotChannelAdmin(text,false);}catch(e){return ctx.reply("❌ Auto verify task not added. Please make the bot an administrator in that channel, then send the channel link again.\n\n"+e.message);}await db.query("INSERT INTO tasks(title,description,link,reward,verification_type) VALUES($1,$2,$3,0,'membership')",[s.data.title,s.data.description,text]);await stateClear(id);return ctx.reply("✅ Auto verify task added successfully.\nReward: ⭐0.00\n\nUse Add task reward to set its reward.");}
     if (s.state === "task_title") {
       if (!text) return ctx.reply("Send a task title.");
       await stateSet(id, "task_description", { title: text });
