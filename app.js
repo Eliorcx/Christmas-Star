@@ -196,6 +196,20 @@ async function adminPanel(ctx, edit = false) {
   return ctx.reply(text, Markup.inlineKeyboard(keyboard));
 }
 
+bot.use(async (ctx, next) => {
+  try {
+    if ((await setting("bot_enabled", "true")) !== "true" && !(await isAdmin(ctx))) {
+      if (ctx.callbackQuery) await ctx.answerCbQuery("The bot is temporarily stopped.", { show_alert: true });
+      else if (ctx.message) await ctx.reply("⏸ Christmas-Star is temporarily unavailable. Please try again later.");
+      return;
+    }
+    return next();
+  } catch (e) {
+    console.error("Bot availability check:", e);
+    return next();
+  }
+});
+
 bot.start(async ctx => {
   try {
     await register(ctx);
@@ -732,8 +746,9 @@ bot.on("message", async ctx => {
       if (ctx.message.photo?.length) {
         const fileId = ctx.message.photo.at(-1).file_id;
         await db.query("UPDATE withdrawals SET status='paid',payment_file_id=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [fileId,wId]);
-        await bot.telegram.sendMessage(String(w.user_id), "✅ Your withdrawal of ₦"+money(w.amount)+" has been paid. Kindly check the payment photo below.");
-        await bot.telegram.sendPhoto(String(w.user_id), fileId);
+        await bot.telegram.sendPhoto(String(w.user_id), fileId, {
+          caption: "✅ Your withdrawal of ₦"+money(w.amount)+" has been paid. Kindly check the payment photo above."
+        });
       } else if (text) {
         await db.query("UPDATE withdrawals SET status='paid',payment_link=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [text,wId]);
         await bot.telegram.sendMessage(String(w.user_id), "✅ Your withdrawal of ₦"+money(w.amount)+" has been paid. Kindly check the payment link below:\\n"+text);
