@@ -253,11 +253,18 @@ async function showMembershipPrompt(ctx,missing){
   buttons.push([Markup.button.callback("✅ I have joined","verify_join")]);
   return ctx.reply(message,Markup.inlineKeyboard(buttons));
 }
-async function notifyPaymentChannel(text) {
+async function notifyPaymentChannel(text, proof = {}) {
   const target = await setting("payment_channel");
   if (!target) { console.error("Payment channel is not configured."); return false; }
-  try { await bot.telegram.sendMessage(channelTarget(target) || target, text); return true; }
-  catch (e) { console.error("Payment channel notification failed:", e.message); return false; }
+  const chat = channelTarget(target) || target;
+  try {
+    if (proof.fileId) await bot.telegram.sendPhoto(chat, proof.fileId, {caption:text});
+    else await bot.telegram.sendMessage(chat, text + (proof.link ? "\n\nPayment link:\n" + proof.link : ""));
+    return true;
+  } catch (e) {
+    console.error("Payment channel notification failed:", e.message);
+    return false;
+  }
 }
 async function sendAdminNotification(send) {
   const recipients = await admins();
@@ -300,9 +307,11 @@ async function dispatchReviewQueue(type) {
       send: async (adminId,w,count) => bot.telegram.sendMessage(adminId,
         "💸 WITHDRAWAL REVIEW QUEUE\n\nRequest: #"+w.id+"\nPending in queue: "+count+
         "\nUser: "+(w.username?"@"+w.username:(w.first_name||"Telegram user"))+
-        "\nUser ID: "+w.user_id+"\nRequested: ⭐"+money(w.amount)+
-        "\nFee: ⭐"+money(w.fee)+"\nPayout: ⭐"+money(w.payout_amount)+
-        "\nWallet: "+w.payout_channel+"\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG"),
+        "\nUser ID: "+w.user_id+"\n\nAmount requested: ⭐"+money(w.amount)+
+        "\n\nFee: ⭐"+money(w.fee)+"\n\nAmount to be paid: ⭐"+money(w.payout_amount)+
+        "\n\nWallet/payment details: "+(w.payout_channel||"Not provided")+
+        "\n\nPayout channel: "+(await setting("payment_channel","Not configured"))+
+        "\n\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG"),
         Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+w.id),Markup.button.callback("❌ Decline","wd_decline:"+w.id)]]))
     }
   };
@@ -365,7 +374,7 @@ async function showNextWithdrawal(ctx) {
   const r = await db.query("SELECT w.*,u.username,u.first_name FROM withdrawals w JOIN users u ON u.user_id=w.user_id WHERE w.status='pending' ORDER BY w.created_at ASC,w.id ASC LIMIT 1");
   if (!r.rows.length) return ctx.reply("✅ The withdrawal review queue is empty.", back("admin_back"));
   const w=r.rows[0], count=await db.query("SELECT COUNT(*) FROM withdrawals WHERE status='pending'");
-  const caption="💸 WITHDRAWAL REVIEW QUEUE\n\nRequest: #"+w.id+"\nPending in queue: "+count.rows[0].count+"\nUser: "+(w.username?"@"+w.username:w.first_name)+"\nUser ID: "+w.user_id+"\nRequested: ⭐"+money(w.amount)+"\nFee: ⭐"+money(w.fee)+"\nPayout: ⭐"+money(w.payout_amount)+"\nWallet: "+w.payout_channel+"\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG");
+  const caption="💸 WITHDRAWAL REVIEW QUEUE\n\nRequest: #"+w.id+"\n\nPending in queue: "+count.rows[0].count+"\n\nUser: "+(w.username?"@"+w.username:w.first_name)+"\n\nUser ID: "+w.user_id+"\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+"\n\nAmount to be paid: ⭐"+money(w.payout_amount)+"\n\nWallet/payment details: "+(w.payout_channel||"Not provided")+"\n\nPayout channel: "+(await setting("payment_channel","Not configured"))+"\n\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG");
   return ctx.reply(caption,Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+w.id),Markup.button.callback("❌ Decline","wd_decline:"+w.id)],[Markup.button.callback("🔄 Refresh queue","withdraw_queue"),Markup.button.callback("⚙️ Admin panel","admin_back")]]));
 }
 async function showNextSupport(ctx) {
@@ -787,8 +796,8 @@ async function showWithdrawalConfirmation(ctx,data,wallet) {
   const feeLine=data.fee>0 ? "\nFee ("+rate+"%): ⭐"+money(data.fee) : "\nFee: ⭐0.00";
   await stateSet(uid(ctx),"withdraw_confirm",data);
   return ctx.reply("🧾 CONFIRM WITHDRAWAL\n\nAmount requested: ⭐"+money(data.amount)+feeLine+
-    "\nAmount to be paid: ⭐"+money(data.payout)+"\nWallet/payment details: "+wallet+
-    "\n\nConfirm this withdrawal request?",
+    "\n\nAmount to be paid: ⭐"+money(data.payout)+"\n\nWallet/payment details: "+wallet+
+    "\n\nPlease review these details carefully.\n\nConfirm this withdrawal request?",
     Markup.inlineKeyboard([[Markup.button.callback("✅ Confirm","withdraw_confirm"),Markup.button.callback("❌ Cancel","withdraw_cancel")]]));
 }
 async function createWithdrawal(ctx,amount) {
@@ -843,9 +852,10 @@ bot.action("withdraw_confirm", async ctx => {
   if (w.rows.length) {
     const item = w.rows[0];
     const message = "💸 NEW WITHDRAWAL REQUEST\n\nRequest: #"+item.id+
-      "\nUser: "+requester+"\nUser ID: "+item.user_id+
-      "\nRequested: ⭐"+money(item.amount)+"\nFee: ⭐"+money(item.fee)+
-      "\nPayout: ⭐"+money(item.payout_amount)+"\nWallet: "+item.payout_channel;
+      "\n\nUser: "+requester+"\n\nUser ID: "+item.user_id+
+      "\n\nAmount requested: ⭐"+money(item.amount)+"\n\nFee: ⭐"+money(item.fee)+
+      "\n\nAmount to be paid: ⭐"+money(item.payout_amount)+
+      "\n\nWallet/payment details: "+(item.payout_channel||"Not provided");
     await dispatchReviewQueue("withdrawals");
   }
 });
@@ -1027,13 +1037,17 @@ bot.action(/^wd_refund:(\d+):(yes|no)$/, async ctx => {
     return ctx.reply(e.message);
   } finally { client.release(); }
   await stateClear(uid(ctx));
-  const text = "❌ Your withdrawal of ⭐" + money(w.amount) + " has been declined.\nReason: " + s.data.reason +
-    (refund ? "\nYour funds have been refunded." : "\nYour funds have not been refunded.");
+  const text = "❌ WITHDRAWAL DECLINED\n\nYour withdrawal of ⭐" + money(w.amount) + " has been declined.\n\nReason: " + s.data.reason +
+    (refund ? "\n\nYour funds have been refunded." : "\n\nYour funds have not been refunded.");
   await bot.telegram.sendMessage(String(w.user_id), text);
-  await notifyPaymentChannel("❌ NEW WITHDRAWAL REQUEST DECLINED\nUser ID: "+w.user_id+
-    "\nAmount requested: ⭐"+money(w.amount)+"\nFee: ⭐"+money(w.fee)+
-    "\nAmount to be paid: ⭐"+money(w.payout_amount)+"\nStatus: DECLINED\nRefunded: "+(refund?"Yes":"No")+
-    "\nBot: @"+(await bot.telegram.getMe()).username);
+  const payoutChannel=await setting("payment_channel","Not configured");
+  await notifyPaymentChannel("❌ NEW WITHDRAWAL REQUEST DECLINED\n\nUser ID: "+w.user_id+
+    "\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+
+    "\n\nAmount to be paid: ⭐"+money(w.payout_amount)+
+    "\n\nWallet/payment details: "+(w.payout_channel||"Not provided")+
+    "\n\nPayout channel: "+payoutChannel+
+    "\n\nStatus: DECLINED\n\nRefunded: "+(refund?"Yes":"No")+
+    "\n\nBot: @"+(await bot.telegram.getMe()).username);
   await ctx.reply("Withdrawal declined. User and payment channel notified.");
   await dispatchReviewQueue("withdrawals");
 });
@@ -1280,21 +1294,28 @@ bot.on("message", async ctx => {
       const wq = await db.query("SELECT * FROM withdrawals WHERE id=$1 AND status='pending'", [wId]);
       if (!wq.rows.length) { await stateClear(id); return ctx.reply("This withdrawal is no longer pending."); }
       const w = wq.rows[0];
+      let paymentFileId=null,paymentLink=null;
       if (ctx.message.photo?.length) {
-        const fileId = ctx.message.photo.at(-1).file_id;
-        await db.query("UPDATE withdrawals SET status='paid',payment_file_id=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [fileId,wId]);
-        await bot.telegram.sendPhoto(String(w.user_id), fileId, {
-          caption: "✅ Your withdrawal of ⭐"+money(w.amount)+" has been paid. Kindly check the payment photo above."
+        paymentFileId = ctx.message.photo.at(-1).file_id;
+        await db.query("UPDATE withdrawals SET status='paid',payment_file_id=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [paymentFileId,wId]);
+        await bot.telegram.sendPhoto(String(w.user_id), paymentFileId, {
+          caption: "✅ WITHDRAWAL PAID\n\nYour withdrawal of ⭐"+money(w.amount)+" has been paid.\n\nKindly check the payment photo above."
         });
       } else if (text) {
-        await db.query("UPDATE withdrawals SET status='paid',payment_link=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [text,wId]);
-        await bot.telegram.sendMessage(String(w.user_id), "✅ Your withdrawal of ⭐"+money(w.amount)+" has been paid. Kindly check the payment link below:\n"+text);
+        paymentLink=text;
+        await db.query("UPDATE withdrawals SET status='paid',payment_link=$1,reviewed_at=NOW() WHERE id=$2 AND status='pending'", [paymentLink,wId]);
+        await bot.telegram.sendMessage(String(w.user_id), "✅ WITHDRAWAL PAID\n\nYour withdrawal of ⭐"+money(w.amount)+" has been paid.\n\nPayment link:\n"+paymentLink);
       } else return ctx.reply("Send a payment link as text or upload a payment photo.");
       await db.query("UPDATE users SET total_withdrawals=total_withdrawals+$1 WHERE user_id=$2", [w.payout_amount,w.user_id]);
       await stateClear(id);
-      await notifyPaymentChannel("✅ NEW WITHDRAWAL PAID\nUser ID: "+w.user_id+
-        "\nAmount requested: ⭐"+money(w.amount)+"\nFee: ⭐"+money(w.fee)+
-        "\nAmount paid: ⭐"+money(w.payout_amount)+"\nStatus: PAID\nBot: @"+(await bot.telegram.getMe()).username);
+      const payoutChannel=await setting("payment_channel","Not configured");
+      await notifyPaymentChannel("✅ NEW WITHDRAWAL PAID\n\nUser ID: "+w.user_id+
+        "\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+
+        "\n\nAmount paid: ⭐"+money(w.payout_amount)+
+        "\n\nWallet/payment details: "+(w.payout_channel||"Not provided")+
+        "\n\nPayout channel: "+payoutChannel+
+        "\n\nStatus: PAID\n\nBot: @"+(await bot.telegram.getMe()).username,
+        {fileId:paymentFileId,link:paymentLink});
       await ctx.reply("✅ Payment recorded and user notified.");
       await dispatchReviewQueue("withdrawals");
       return;
