@@ -540,7 +540,14 @@ bot.action(/^task:(\d+)$/, async ctx => {
   const s = await db.query("SELECT status FROM task_submissions WHERE user_id=$1 AND task_id=$2", [uid(ctx), task.id]);
   if (s.rows[0]?.status === "approved") return ctx.reply("✅ You have already completed this task.", back("tasks"));
   if (s.rows[0]?.status === "pending") return ctx.reply("⏳ Your screenshot has already been submitted.", back("tasks"));
-  if(task.verification_type==="membership") return ctx.reply("🎯 "+task.title+"\n\n"+task.description+(task.link?"\n\n🔗 "+task.link:"")+"\n\nJoin the channel, then tap Done. Your membership will be checked automatically.",Markup.inlineKeyboard([[Markup.button.callback("✅ Done","auto_task_done:"+task.id)],[Markup.button.callback("⬅️ Back to Tasks","tasks")]]));
+  if(task.verification_type==="membership") {
+    const taskButtons=[];
+    const joinUrl=channelButtonUrl(task.link);
+    if(joinUrl) taskButtons.push([Markup.button.url("📢 Join Channel",joinUrl)]);
+    taskButtons.push([Markup.button.callback("✅ Done","auto_task_done:"+task.id)]);
+    taskButtons.push([Markup.button.callback("⬅️ Back to Tasks","tasks")]);
+    return ctx.reply("🎯 "+task.title+"\n\n"+task.description+"\n\nJoin the channel, then tap Done. Your membership will be checked automatically.",Markup.inlineKeyboard(taskButtons));
+  }
   return ctx.reply("🎯 " + task.title + "\n\n" + task.description +
     (task.link ? "\n\n🔗 " + task.link : "") +
     "\n\nWhen you finish, tap the button below to submit your screenshot.",
