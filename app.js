@@ -434,13 +434,11 @@ async function adminStatsPage(ctx,type="all") {
     return ctx.reply(msg,back("admstats:all"));
   }
   if(type==="channels") {
-    const [chans,tasks,payment]=await Promise.all([
+    const [chans,payment]=await Promise.all([
       db.query("SELECT channel_name,channel_link,channel_type FROM channels WHERE channel_type IN ('join','normal') ORDER BY id"),
-      db.query("SELECT title,link FROM tasks WHERE active=TRUE AND verification_type='membership' ORDER BY id"),
       setting("payment_channel","")
     ]);
     const entries=chans.rows.map(x=>({name:x.channel_name,link:x.channel_link}));
-    for(const t of tasks.rows) entries.push({name:t.title,link:t.link});
     if(payment&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment});
     const seen=new Set();
     const unique=entries.filter(x=>{const key=channelTarget(x.link)||String(x.link||"").trim();if(!key||seen.has(key))return false;seen.add(key);return true;});
