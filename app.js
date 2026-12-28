@@ -109,6 +109,19 @@ async function init() {
       channel_link TEXT NOT NULL, channel_type TEXT NOT NULL
     )`);
   await db.query(`
+    CREATE TABLE IF NOT EXISTS channel_membership_events (
+      id BIGSERIAL PRIMARY KEY,
+      chat_id BIGINT NOT NULL,
+      chat_title TEXT,
+      user_id BIGINT NOT NULL,
+      username TEXT,
+      first_name TEXT,
+      last_name TEXT,
+      event_type TEXT NOT NULL CHECK(event_type IN ('joined','left')),
+      event_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+  await db.query("CREATE INDEX IF NOT EXISTS channel_membership_events_recent_idx ON channel_membership_events(chat_id,event_at DESC)");
+  await db.query(`
     CREATE TABLE IF NOT EXISTS admins (
       user_id BIGINT PRIMARY KEY, added_by BIGINT, created_at TIMESTAMPTZ DEFAULT NOW()
     )`);
@@ -296,19 +309,47 @@ async function adminStatsPage(ctx,type="all") {
     return ctx.reply(msg,back("admstats:all"));
   }
   if(type==="channels") {
-    const chans=await db.query("SELECT channel_name,channel_link FROM channels WHERE channel_type='join' ORDER BY id");
-    let msg="📢 COMPULSORY CHANNEL STATISTICS\n\n";
-    if(!chans.rows.length) msg+="No compulsory channels configured.";
-    for(const ch of chans.rows) {
-      const target=channelTarget(ch.channel_link);
+    const [chans,tasks,payment]=await Promise.all([
+      db.query("SELECT channel_name,channel_link,channel_type FROM channels WHERE channel_type IN ('join','normal') ORDER BY id"),
+      db.query("SELECT title,link FROM tasks WHERE active=TRUE AND verification_type='membership' ORDER BY id"),
+      setting("payment_channel","")
+    ]);
+    const entries=chans.rows.map(x=>({name:x.channel_name,link:x.channel_link,kind:x.channel_type==="join"?"Compulsory Channel":"Normal Channel"}));
+    for(const t of tasks.rows) entries.push({name:t.title,link:t.link,kind:"Auto Verify Task Channel"});
+    if(payment&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment,kind:"Payment Channel"});
+    const seen=new Set();
+    const unique=entries.filter(x=>{const key=channelTarget(x.link)||String(x.link||"").trim();if(!key||seen.has(key))return false;seen.add(key);return true;});
+    let msg="📢 CHANNEL STATISTICS\\n\\n";
+    if(!unique.length) msg+="No channels configured.";
+    for(const ch of unique) {
+      const target=channelTarget(ch.link);
+      msg+=ch.name+" ("+ch.kind+")\\n";
       try {
+        const chat=await bot.telegram.getChat(target);
         const joined=await bot.telegram.getChatMembersCount(target);
-        msg+=ch.channel_name+"\nCurrent channel members: "+joined+"\n\n";
+        msg+="Current channel members: "+joined+"\\n";
+        const [recentJoins,recentLeaves]=await Promise.all([
+          db.query("SELECT user_id,username,first_name,last_name,event_at FROM channel_membership_events WHERE chat_id=$1 AND event_type='joined' ORDER BY event_at DESC,id DESC LIMIT 5",[String(chat.id)]),
+          db.query("SELECT user_id,username,first_name,last_name,event_at FROM channel_membership_events WHERE chat_id=$1 AND event_type='left' ORDER BY event_at DESC,id DESC LIMIT 3",[String(chat.id)])
+        ]);
+        msg+="\\nRecently joined:";
+        if(!recentJoins.rows.length) msg+="\\nNo new joins recorded yet.";
+        for(const person of recentJoins.rows) {
+          const name=[person.first_name,person.last_name].filter(Boolean).join(" ")||"Telegram user";
+          msg+="\\n• "+name+(person.username?" (@"+person.username+")":"")+" — ID: "+person.user_id+" — "+new Date(person.event_at).toLocaleString("en-NG");
+        }
+        msg+="\\n\\nRecently left:";
+        if(!recentLeaves.rows.length) msg+="\\nNo departures recorded yet.";
+        for(const person of recentLeaves.rows) {
+          const name=[person.first_name,person.last_name].filter(Boolean).join(" ")||"Telegram user";
+          msg+="\\n• "+name+(person.username?" (@"+person.username+")":"")+" — ID: "+person.user_id+" — "+new Date(person.event_at).toLocaleString("en-NG");
+        }
+        msg+="\\n\\n";
       } catch(e) {
-        msg+=ch.channel_name+"\nCould not read member count: "+e.message+"\n\n";
+        msg+="Could not read live channel data: "+e.message+"\\n\\n";
       }
     }
-    msg+="Counts are read live from Telegram, so people who leave are deducted automatically.";
+    msg+="Member totals are fetched live from Telegram. Join/leave history is recorded from the time this update is deployed; earlier history cannot be retrieved.";
     return ctx.reply(msg,back("admstats:all"));
   }
   if(type==="withdrawals") {
@@ -400,7 +441,8 @@ bot.use(async (ctx, next) => {
     if(ctx.from&&!(await isAdmin(ctx))){
       const isStart=!!ctx.message?.text&&/^\/start(?:\s|$)/.test(ctx.message.text);
       const isVerify=ctx.callbackQuery?.data==="verify_join";
-      if(!isStart&&!isVerify){const user=await userRow(uid(ctx));if(user){const missing=await missingRequiredChannels(uid(ctx));if(!user.verified||missing.length){if(ctx.callbackQuery)await ctx.answerCbQuery("Please join back to the required channels.",{show_alert:true});await showMembershipPrompt(ctx,missing);return;}}}
+      const isMembershipEvent=!!ctx.update?.chat_member;
+      if(!isStart&&!isVerify&&!isMembershipEvent){const user=await userRow(uid(ctx));if(user){const missing=await missingRequiredChannels(uid(ctx));if(!user.verified||missing.length){if(ctx.callbackQuery)await ctx.answerCbQuery("Please join back to the required channels.",{show_alert:true});await showMembershipPrompt(ctx,missing);return;}}}
     }
     return next();
   } catch (e) {
@@ -1292,10 +1334,31 @@ bot.action("task_queue",async ctx=>{
   return showNextTaskSubmission(ctx);
 });
 
+bot.on("chat_member", async ctx => {
+  try {
+    const update=ctx.update.chat_member;
+    const oldMember=update.old_chat_member;
+    const newMember=update.new_chat_member;
+    const wasMember=["creator","administrator","member"].includes(oldMember?.status)||(oldMember?.status==="restricted"&&oldMember?.is_member===true);
+    const nowMember=["creator","administrator","member"].includes(newMember?.status)||(newMember?.status==="restricted"&&newMember?.is_member===true);
+    if(wasMember===nowMember) return;
+    const person=newMember?.user;
+    if(!person?.id) return;
+    const eventType=nowMember?"joined":"left";
+    await db.query(
+      "INSERT INTO channel_membership_events(chat_id,chat_title,user_id,username,first_name,last_name,event_type,event_at) VALUES($1,$2,$3,$4,$5,$6,$7,to_timestamp($8))",
+      [String(update.chat.id),update.chat.title||update.chat.username||"Telegram channel",String(person.id),person.username||null,person.first_name||null,person.last_name||null,eventType,Number(update.date)]
+    );
+    console.log("Channel membership event recorded:",eventType,"user",person.id,"chat",update.chat.id);
+  } catch(e) {
+    console.error("Could not record channel membership event:",e.message);
+  }
+});
+
 bot.catch((err, ctx) => console.error("Bot error on update", ctx.update?.update_id, err));
 async function start() {
   await init();
-  await bot.launch();
+  await bot.launch({allowedUpdates:["message","edited_message","channel_post","edited_channel_post","callback_query","my_chat_member","chat_member"]});
   console.log("Christmas-Star bot is running.");
 
   // Background maintenance checks durable queues; admin decisions remain manual.
