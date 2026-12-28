@@ -204,6 +204,15 @@ async function notifyPaymentChannel(text) {
   try { await bot.telegram.sendMessage(channelTarget(target) || target, text); return true; }
   catch (e) { console.error("Payment channel notification failed:", e.message); return false; }
 }
+async function sendAdminNotification(send) {
+  const recipients = await admins();
+  const results = await Promise.allSettled(recipients.map(id => send(id)));
+  for (let i = 0; i < results.length; i++) {
+    if (results[i].status === "rejected") {
+      console.error("Admin notification failed for", recipients[i], results[i].reason?.message || results[i].reason);
+    }
+  }
+}
 async function showNextTaskSubmission(ctx) {
   const r = await db.query(`SELECT s.id,s.user_id,s.proof_file_id,s.created_at,t.title,t.reward,u.username,u.first_name
     FROM task_submissions s JOIN tasks t ON t.id=s.task_id JOIN users u ON u.user_id=s.user_id
@@ -638,7 +647,17 @@ bot.action("withdraw_confirm", async ctx => {
   await stateClear(uid(ctx));
   await ctx.reply("✅ Withdrawal request submitted successfully.", mainMenu);
   const u = await userRow(uid(ctx));
-  // Withdrawal requests remain in the persistent sequential review queue.
+  const requester = u.username ? "@"+u.username : (u.first_name || "Telegram user");
+  const w = await db.query("SELECT * FROM withdrawals WHERE id=$1",[request]);
+  if (w.rows.length) {
+    const item = w.rows[0];
+    const message = "💸 NEW WITHDRAWAL REQUEST\\n\\nRequest: #"+item.id+
+      "\\nUser: "+requester+"\\nUser ID: "+item.user_id+
+      "\\nRequested: ⭐"+money(item.amount)+"\\nFee: ⭐"+money(item.fee)+
+      "\\nPayout: ⭐"+money(item.payout_amount)+"\\nWallet: "+item.payout_channel;
+    await sendAdminNotification(adminId => bot.telegram.sendMessage(adminId,message,
+      Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+item.id),Markup.button.callback("❌ Decline","wd_decline:"+item.id)]])));
+  }
 });
 
 bot.command("admin", async ctx => {
@@ -901,6 +920,14 @@ bot.on("message", async ctx => {
       const r=await db.query("INSERT INTO support_messages(user_id,message) VALUES($1,$2) RETURNING id",[id,text]);
       await stateClear(id);
       await ctx.reply("✅ Message sent successfully.");
+      const sender = await userRow(id);
+      const senderName = sender.username ? "@"+sender.username : (sender.first_name || "Telegram user");
+      const supportMessage = "📩 NEW SUPPORT MESSAGE\\n\\nMessage: #"+r.rows[0].id+
+        "\\nName: "+senderName+"\\nUser ID: "+id+
+        "\\nReceived: "+new Date().toLocaleString("en-NG")+
+        "\\n\\nMessage:\\n"+text;
+      await sendAdminNotification(adminId => bot.telegram.sendMessage(adminId,supportMessage,
+        Markup.inlineKeyboard([[Markup.button.callback("↩️ Reply","support_reply:"+r.rows[0].id),Markup.button.callback("⏭ Ignore","support_ignore:"+r.rows[0].id)]])));
       return;
     }
     if (s.state === "wallet" || s.state === "withdraw_wallet_after_amount") {
@@ -930,7 +957,15 @@ bot.on("message", async ctx => {
       if (!r.rows.length) return ctx.reply("You already submitted this task or it is awaiting review.");
       await stateClear(id);
       await ctx.reply("✅ Screenshot submitted successfully.", mainMenu);
-      // Screenshot submissions remain in the persistent sequential review queue.
+      const submitter = await userRow(id);
+      const submitterName = submitter.username ? "@"+submitter.username : (submitter.first_name || "Telegram user");
+      const taskCaption = "🎯 NEW TASK SCREENSHOT\\n\\nSubmission: #"+r.rows[0].id+
+        "\\nTask: "+task.rows[0].title+"\\nUser: "+submitterName+
+        "\\nUser ID: "+id+"\\nSubmitted: "+new Date().toLocaleString("en-NG");
+      await sendAdminNotification(adminId => bot.telegram.sendPhoto(adminId,fileId,{
+        caption:taskCaption,
+        ...Markup.inlineKeyboard([[Markup.button.callback("✅ Approve","task_review:approve:"+r.rows[0].id),Markup.button.callback("❌ Decline","task_review:reject:"+r.rows[0].id)]])
+      }));
       return;
     }
     if (!admin) return;
