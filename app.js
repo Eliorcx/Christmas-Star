@@ -37,12 +37,12 @@ const money = n => Number(n || 0).toLocaleString("en-NG", {
 });
 const uid = ctx => String(ctx.from.id);
 const isOwner = ctx => OWNER_IDS.includes(uid(ctx));
-const mainMenu = Markup.inlineKeyboard([
-  [Markup.button.callback("📊 Dashboard", "dashboard"), Markup.button.callback("👥 Invite", "referral")],
-  [Markup.button.callback("💳 Wallet", "wallet"), Markup.button.callback("💸 Withdraw", "withdraw")],
-  [Markup.button.callback("🎯 Tasks", "tasks"), Markup.button.callback("📈 Statistics", "statistics")],
-  [Markup.button.callback("📩 Support", "support")]
-]);
+const mainMenu = Markup.keyboard([
+  ["📊 Dashboard", "👥 Invite"],
+  ["💳 Wallet", "💸 Withdraw"],
+  ["🎯 Tasks", "📈 Statistics"],
+  ["📩 Support"]
+]).resize().persistent();
 const back = (target = "main_menu") => Markup.inlineKeyboard([
   [Markup.button.callback("⬅️ Back", target)]
 ]);
@@ -167,12 +167,8 @@ async function userRow(id) {
   const r = await db.query("SELECT * FROM users WHERE user_id=$1", [id]);
   return r.rows[0];
 }
-async function showMenu(ctx, edit = false) {
-  const text = "🎄 CHRISTMAS STAR\n\nWelcome! Choose an option below.";
-  if (edit && ctx.callbackQuery) {
-    try { return await ctx.editMessageText(text, mainMenu); } catch {}
-  }
-  return ctx.reply(text, mainMenu);
+async function showMenu(ctx) {
+  return ctx.reply("🎄 CHRISTMAS STAR\n\nWelcome! Choose an option below.", mainMenu);
 }
 async function ensureVerified(ctx) {
   const u = await userRow(uid(ctx));
@@ -241,10 +237,27 @@ async function showNextSupport(ctx) {
 
 async function adminStatsPage(ctx,type="all") {
   if(type==="tasks") {
-    const a=await db.query("SELECT COUNT(*) AS active FROM tasks WHERE active=TRUE");
-    const r=await db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending,COUNT(*) FILTER(WHERE status='approved') AS approved,COUNT(*) FILTER(WHERE status='rejected') AS rejected FROM task_submissions");
-    const x=r.rows[0];
-    return ctx.reply("🎯 TASK STATISTICS\\n\\nActive tasks: "+a.rows[0].active+"\\nSubmissions: "+x.total+"\\nPending: "+x.pending+"\\nApproved: "+x.approved+"\\nRejected: "+x.rejected,back("admstats:all"));
+    const a=await db.query("SELECT t.title,COUNT(s.id) FILTER(WHERE s.status='approved') AS joined,COUNT(s.id) FILTER(WHERE s.status='pending') AS pending FROM tasks t LEFT JOIN task_submissions s ON s.task_id=t.id WHERE t.active=TRUE GROUP BY t.id,t.title ORDER BY t.id");
+    let msg="🎯 TASK STATISTICS\\n\\n";
+    if(!a.rows.length) msg+="No active tasks.";
+    for(const t of a.rows) msg+=t.title+"\\nPeople approved/completed: "+t.joined+"\\nPending review: "+t.pending+"\\n\\n";
+    return ctx.reply(msg,back("admstats:all"));
+  }
+  if(type==="channels") {
+    const chans=await db.query("SELECT channel_name,channel_link FROM channels WHERE channel_type='join' ORDER BY id");
+    const users=await db.query("SELECT user_id FROM users ORDER BY user_id");
+    let msg="📢 COMPULSORY CHANNEL STATISTICS\\n\\n";
+    if(!chans.rows.length) msg+="No compulsory channels configured.";
+    for(const ch of chans.rows) {
+      const target=channelTarget(ch.channel_link); let joined=0,failed=0;
+      for(const user of users.rows) {
+        try { const m=await bot.telegram.getChatMember(target,String(user.user_id)); if(["creator","administrator","member"].includes(m.status)) joined++; }
+        catch(e) { failed++; }
+      }
+      msg+=ch.channel_name+"\\nCurrent joined members: "+joined+(failed?"\\nUnable to verify: "+failed:"")+"\\n\\n";
+    }
+    msg+="Counts are checked live against Telegram. Users who leave are excluded.";
+    return ctx.reply(msg,back("admstats:all"));
   }
   if(type==="withdrawals") {
     const r=await db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending,COUNT(*) FILTER(WHERE status='paid') AS paid,COUNT(*) FILTER(WHERE status='declined') AS declined,COALESCE(SUM(payout_amount) FILTER(WHERE status='paid'),0) AS payout FROM withdrawals");
@@ -269,7 +282,7 @@ async function adminStatsPage(ctx,type="all") {
   ]);
   const x=w.rows[0],y=p.rows[0];
   return ctx.reply("📊 CHRISTMAS STAR STATISTICS\\n\\nUsers: "+u.rows[0].total+" (Verified: "+u.rows[0].verified+")\\nCombined balances: ₦"+money(u.rows[0].balance)+"\\n\\nActive tasks: "+t.rows[0].active+" (Total: "+t.rows[0].total+")\\nPending withdrawals: "+x.pending+"\\nPaid withdrawals: "+x.paid+"\\nTotal payout: ₦"+money(x.payout)+"\\n\\nReferrals: "+f.rows[0].total+"\\nSupport messages: "+y.total+" (Pending: "+y.pending+")",
-    Markup.inlineKeyboard([[Markup.button.callback("Task statistics","admstats:tasks"),Markup.button.callback("Withdrawal statistics","admstats:withdrawals")],[Markup.button.callback("Referral statistics","admstats:referrals"),Markup.button.callback("Support statistics","admstats:support")],[Markup.button.callback("View users","adm:view_users"),Markup.button.callback("Admin panel","admin_back")]]));
+    Markup.inlineKeyboard([[Markup.button.callback("Channel statistics","admstats:channels"),Markup.button.callback("Task statistics","admstats:tasks")],[Markup.button.callback("Withdrawal statistics","admstats:withdrawals"),Markup.button.callback("Referral statistics","admstats:referrals")],[Markup.button.callback("Support statistics","admstats:support"),Markup.button.callback("View users","adm:view_users")],[Markup.button.callback("Admin panel","admin_back")]]));
 }
 
 
@@ -420,8 +433,17 @@ bot.action("verify_join", async ctx => {
 bot.action("main_menu", async ctx => {
   await ctx.answerCbQuery();
   if (!(await ensureVerified(ctx))) return;
-  await showMenu(ctx, true);
+  await showMenu(ctx);
 });
+
+bot.hears("📊 Dashboard",async ctx=>{if(!(await ensureVerified(ctx)))return;const u=await userRow(uid(ctx)),r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);return ctx.reply("📊 YOUR DASHBOARD\n\nBalance: ₦"+money(u.balance)+"\nJoined referrals: "+r.rows[0].count+"\nWallet: "+(u.wallet||"Wallet not set"),back());});
+bot.hears("👥 Invite",async ctx=>{if(!(await ensureVerified(ctx)))return;const me=await bot.telegram.getMe(),u=await userRow(uid(ctx)),parent=u.referred_by?await userRow(u.referred_by):null,r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);return ctx.reply("👥 INVITE\n\nInvited by: "+(parent?(parent.username?"@"+parent.username:parent.first_name):"Nobody")+"\nJoined referrals: "+r.rows[0].count+"\n\nYour invite link:\nhttps://t.me/"+me.username+"?start="+uid(ctx),back());});
+bot.hears("💳 Wallet",async ctx=>{if(!(await ensureVerified(ctx)))return;const u=await userRow(uid(ctx));if(u.wallet)return ctx.reply("💳 YOUR WALLET\n\n"+u.wallet,Markup.inlineKeyboard([[Markup.button.callback("✏️ Change","wallet_change")]]));await stateSet(uid(ctx),"wallet");return ctx.reply("Enter your wallet/payment details.",back());});
+bot.hears("💸 Withdraw",async ctx=>startWithdrawal(ctx));
+bot.hears("🎯 Tasks",async ctx=>{if(!(await ensureVerified(ctx)))return;const t=await db.query("SELECT id,title FROM tasks WHERE active=TRUE ORDER BY id"),rows=t.rows.map(x=>[Markup.button.callback(x.title,"task:"+x.id)]);rows.push([Markup.button.callback("⬅️ Back","main_menu")]);return ctx.reply("🎯 DO TASKS\n\nSelect a task:",Markup.inlineKeyboard(rows));});
+bot.hears("📈 Statistics",async ctx=>{if(!(await ensureVerified(ctx)))return;const u=await db.query("SELECT COUNT(*) AS n FROM users"),w=await db.query("SELECT COALESCE(SUM(payout_amount),0) AS paid,COUNT(*) FILTER(WHERE status='paid') AS count FROM withdrawals WHERE status='paid'");return ctx.reply("📈 CHRISTMAS STAR STATISTICS\n\nTotal users: "+u.rows[0].n+"\nTotal withdrawn: ₦"+money(w.rows[0].paid)+"\nTotal paid: "+w.rows[0].count+"\n\nCreated by Elior",back());});
+bot.hears("📩 Support",async ctx=>{if(!(await ensureVerified(ctx)))return;await stateSet(uid(ctx),"support");return ctx.reply("📩 Send your support message now.",back());});
+
 
 bot.action("dashboard", async ctx => {
   await ctx.answerCbQuery();
@@ -520,41 +542,42 @@ bot.action("support", async ctx => {
   await ctx.reply("📩 Send your support message now.", back());
 });
 
-bot.action("withdraw", async ctx => {
-  await ctx.answerCbQuery();
+async function startWithdrawal(ctx) {
   if (!(await ensureVerified(ctx))) return;
-  if ((await setting("bot_enabled", "true")) !== "true") return ctx.reply("Withdrawals are temporarily unavailable.");
-  if ((await setting("withdrawals_enabled", "true")) !== "true") return ctx.reply("Withdrawals are currently closed. Please try again later.");
-  const tasks = await db.query("SELECT COUNT(*) FROM tasks WHERE active=TRUE");
-  const done = await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE", [uid(ctx)]);
-  if (Number(done.rows[0].count) < Number(tasks.rows[0].count)) {
-    return ctx.reply("❌ You must complete all tasks before withdrawal.\n\nCurrent status: " + done.rows[0].count + " out of " + tasks.rows[0].count + " tasks completed.", back());
+  if ((await setting("withdrawals_enabled","true"))!=="true") return ctx.reply("Withdrawals are currently closed. Please try again later.",back());
+  const tasks=await db.query("SELECT COUNT(*) FROM tasks WHERE active=TRUE");
+  const total=Number(tasks.rows[0].count);
+  if(total>0) {
+    const done=await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE",[uid(ctx)]);
+    if(Number(done.rows[0].count)<total) return ctx.reply("❌ You must complete all active tasks before withdrawal.\n\nCurrent status: "+done.rows[0].count+" out of "+total+" tasks completed.",back());
   }
-  const u = await userRow(uid(ctx));
-  if (!u.wallet) return ctx.reply("Wallet not set. Please set your wallet before withdrawing.", Markup.inlineKeyboard([[Markup.button.callback("Set wallet", "wallet")], [Markup.button.callback("⬅️ Back", "main_menu")]]));
-  await stateSet(uid(ctx), "withdraw_amount");
-  await ctx.reply("💸 Enter the amount you want to withdraw.\n\nAvailable balance: ₦" + money(u.balance), back());
-});
+  const u=await userRow(uid(ctx));
+  await stateSet(uid(ctx),"withdraw_amount");
+  return ctx.reply("💸 WITHDRAWAL\n\nHow much do you want to withdraw?\nAvailable balance: ₦"+money(u.balance)+"\n\nEnter the amount:",back());
+}
+bot.action("withdraw",async ctx=>{await ctx.answerCbQuery();return startWithdrawal(ctx);});
 
-async function createWithdrawal(ctx, amount) {
-  const min = Number(await setting("minimum_withdrawal", "500"));
-  const max = Number(await setting("maximum_withdrawal", "0"));
-  const feeRate = Number(await setting("withdrawal_fee", "0"));
-  const u = await userRow(uid(ctx));
-  if (!Number.isFinite(amount) || amount <= 0) return ctx.reply("Enter a valid amount.");
-  if (amount < min) return ctx.reply("❌ Minimum withdrawal is ₦" + money(min) + ".");
-  if (max > 0 && amount > max) return ctx.reply("❌ Maximum withdrawal is ₦" + money(max) + ".");
-  if (amount > Number(u.balance)) return ctx.reply("❌ Insufficient balance. Your balance is ₦" + money(u.balance) + ".");
-  const fee = Math.round(amount * feeRate) / 100;
-  const payout = amount - fee;
-  if (payout <= 0) return ctx.reply("The fee must be lower than the withdrawal amount.");
-  await stateSet(uid(ctx), "withdraw_confirm", { amount, fee, payout });
-  await ctx.reply("🧾 CONFIRM WITHDRAWAL\n\nAmount requested: ₦" + money(amount) +
-    "\nFee (" + feeRate + "%): ₦" + money(fee) +
-    "\nAmount to be paid: ₦" + money(payout) +
-    "\nWallet: " + u.wallet +
+async function showWithdrawalConfirmation(ctx,data,wallet) {
+  const rate=Number(await setting("withdrawal_fee","0"));
+  const feeLine=data.fee>0 ? "\nFee ("+rate+"%): ₦"+money(data.fee) : "\nFee: ₦0.00";
+  await stateSet(uid(ctx),"withdraw_confirm",data);
+  return ctx.reply("🧾 CONFIRM WITHDRAWAL\n\nAmount requested: ₦"+money(data.amount)+feeLine+
+    "\nAmount to be paid: ₦"+money(data.payout)+"\nWallet/payment details: "+wallet+
     "\n\nConfirm this withdrawal request?",
-    Markup.inlineKeyboard([[Markup.button.callback("✅ Confirm", "withdraw_confirm"), Markup.button.callback("❌ Cancel", "withdraw_cancel")]]));
+    Markup.inlineKeyboard([[Markup.button.callback("✅ Confirm","withdraw_confirm"),Markup.button.callback("❌ Cancel","withdraw_cancel")]]));
+}
+async function createWithdrawal(ctx,amount) {
+  const min=Number(await setting("minimum_withdrawal","500")),max=Number(await setting("maximum_withdrawal","0"));
+  const rate=Number(await setting("withdrawal_fee","0")),u=await userRow(uid(ctx));
+  if(!Number.isFinite(amount)||amount<=0) return ctx.reply("Enter a valid amount.");
+  if(amount<min) return ctx.reply("❌ Minimum withdrawal is ₦"+money(min)+".");
+  if(max>0&&amount>max) return ctx.reply("❌ Maximum withdrawal is ₦"+money(max)+".");
+  if(amount>Number(u.balance)) return ctx.reply("❌ Insufficient balance. Your balance is ₦"+money(u.balance)+".");
+  const fee=Math.round(amount*rate)/100,payout=amount-fee;
+  if(payout<=0) return ctx.reply("The fee must be lower than the withdrawal amount.");
+  const data={amount,fee,payout};
+  if(!u.wallet) { await stateSet(uid(ctx),"withdraw_wallet_after_amount",data); return ctx.reply("💳 Enter your wallet/payment details for this withdrawal:",back()); }
+  return showWithdrawalConfirmation(ctx,data,u.wallet);
 }
 bot.action("withdraw_cancel", async ctx => {
   await ctx.answerCbQuery();
@@ -674,7 +697,7 @@ bot.action(/^adm:/, async ctx => {
   await ctx.reply(prompt, back("admin_back"));
 });
 
-bot.action(/^admstats:(all|tasks|withdrawals|referrals|support)$/,async ctx=>{
+bot.action(/^admstats:(all|tasks|withdrawals|referrals|support|channels)$/,async ctx=>{
   await ctx.answerCbQuery();
   if(!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   return adminStatsPage(ctx,ctx.match[1]);
@@ -780,22 +803,28 @@ bot.on("message", async ctx => {
     const s = await stateGet(id);
     if (!s) return;
     const admin = await isAdmin(ctx);
-    if (s.state !== "support" && s.state !== "wallet" && s.state !== "task_proof" && !admin) return;
+    if (!["support","wallet","withdraw_amount","withdraw_wallet_after_amount","task_proof"].includes(s.state) && !admin) return;
     if (s.state === "support") {
-      const text = ctx.message.text || ctx.message.caption || "[Non-text support message]";
-      const r = await db.query("INSERT INTO support_messages(user_id,message) VALUES($1,$2) RETURNING id", [id, text]);
+      const text=ctx.message.text||ctx.message.caption||"[Non-text support message]";
+      const r=await db.query("INSERT INTO support_messages(user_id,message) VALUES($1,$2) RETURNING id",[id,text]);
       await stateClear(id);
-      await ctx.reply("📩 Message sent successfully.");
-      const u = await userRow(id);
-      await sendAdmins("📩 New support message #"+r.rows[0].id+" from "+u.first_name+" (ID: "+id+").\nOpen Admin Panel → Review support messages.");
+      await ctx.reply("📩 Your support message has been sent. We will get back to you.");
+      const u=await userRow(id);
+      await sendAdmins("📩 NEW SUPPORT MESSAGE #"+r.rows[0].id+"\nFrom: "+(u.username?"@"+u.username:u.first_name)+"\nUser ID: "+id+"\n\n"+text+"\n\nSaved in the support queue.");
       return;
     }
-    if (s.state === "wallet") {
-      const value = ctx.message.text?.trim();
-      if (!value || value.length > 500) return ctx.reply("Please send a valid wallet/payment link as text.");
-      await db.query("UPDATE users SET wallet=$1 WHERE user_id=$2", [value, id]);
+    if (s.state === "wallet" || s.state === "withdraw_wallet_after_amount") {
+      const value=ctx.message.text?.trim();
+      if(!value||value.length>500) return ctx.reply("Please send valid wallet/payment details as text.");
+      await db.query("UPDATE users SET wallet=$1 WHERE user_id=$2",[value,id]);
+      if(s.state==="withdraw_wallet_after_amount") return showWithdrawalConfirmation(ctx,s.data,value);
       await stateClear(id);
-      return ctx.reply("✅ Wallet saved successfully.", back());
+      return ctx.reply("✅ Wallet saved successfully.",back());
+    }
+    if(s.state==="withdraw_amount") {
+      const amount=Number(ctx.message.text);
+      if(!Number.isFinite(amount)) return ctx.reply("Enter the withdrawal amount as a number.");
+      return createWithdrawal(ctx,amount);
     }
     if (s.state === "task_proof") {
       if (!ctx.message.photo?.length) return ctx.reply("Please submit a screenshot as a photo.");
@@ -958,7 +987,7 @@ bot.action(/^support_reply:(\d+)$/, async ctx => {
   await stateSet(uid(ctx), "support_reply", { supportId:Number(ctx.match[1]) });
   await ctx.reply("Type your reply to this support message.");
 });
-bot.action(/^task_review:(approve|reject):(\\d+)$/, async ctx => {
+bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   const decision=ctx.match[1], id=Number(ctx.match[2]);
