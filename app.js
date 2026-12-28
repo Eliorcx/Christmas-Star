@@ -652,7 +652,7 @@ bot.action(/^adm:(.+)$/, async ctx => {
     back_to_user_menu: ["menu", ""]
   };
   const item = map[a];
-  if (!item) return ctx.reply("Unknown admin option.");
+  if (!item) return ctx.reply("⚠️ Unregistered admin action: " + a + ". Please report this button so it can be connected.");
   const [state, prompt] = item;
   if (state === "task_queue") return showNextTaskSubmission(ctx);
   if (state === "withdraw_queue") return showNextWithdrawal(ctx);
@@ -668,6 +668,9 @@ bot.action(/^adm:(.+)$/, async ctx => {
       : "⏸ Withdrawals are now CLOSED. Existing pending requests remain in the review queue.");
   }
   if (state === "menu") return showMenu(ctx);
+  if ((state === "add_admin" || state === "manage_admins") && !isOwner(ctx)) {
+    return ctx.reply("Only the bot owner can add or remove administrators.", back("admin_back"));
+  }
   if (state === "statistics") return adminStatsPage(ctx,"all");
   if (state === "view_users") return adminUsersPage(ctx,0);
   if (state === "remove_join" || state === "remove_normal" || state === "remove_task" || state === "manage_admins" || state === "task_reward_choose") {
@@ -718,9 +721,15 @@ bot.action("admin_back", async ctx => {
 
 bot.action(/^admremove_channel:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
-  if (!(await isAdmin(ctx))) return;
-  await db.query("DELETE FROM channels WHERE id=$1", [Number(ctx.match[1])]);
-  await ctx.reply("Channel removed.", back("admin_back"));
+  if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
+  const channelId=Number(ctx.match[1]);
+  const found=await db.query("SELECT channel_name,channel_type FROM channels WHERE id=$1",[channelId]);
+  if(!found.rows.length) return ctx.reply("This channel is already removed.",back("admin_back"));
+  await db.query("DELETE FROM channels WHERE id=$1",[channelId]);
+  if(found.rows[0].channel_type==="join" && found.rows[0].channel_name==="Payment Channel") {
+    await setSetting("payment_channel","");
+  }
+  await ctx.reply("✅ Channel removed successfully.",back("admin_back"));
 });
 bot.action(/^admremove_task:(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
