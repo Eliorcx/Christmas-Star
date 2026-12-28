@@ -803,12 +803,19 @@ bot.action(/^wd_refund:(\d+):(yes|no)$/, async ctx => {
 });
 
 
+async function clearAbandonedWithdrawalPrompt(ctx) {
+  const current = await stateGet(uid(ctx));
+  if (current?.state === "withdraw_amount") await stateClear(uid(ctx));
+}
+
 bot.hears("📊 Dashboard", async ctx => {
+  await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
   const u=await userRow(uid(ctx)),r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);
   return ctx.reply("📊 YOUR DASHBOARD\\n\\nCurrent balance:\\n₦"+money(u.balance)+"\\n\\nTotal invites: "+r.rows[0].count+"\\nWallet: "+(u.wallet||"Wallet not set"),mainMenu);
 });
 bot.hears("👥 Invite", async ctx => {
+  await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
   const u=await userRow(uid(ctx)),parent=u?.referred_by?await userRow(u.referred_by):null;
   const r=await db.query("SELECT username,first_name FROM users WHERE referred_by=$1 AND verified=TRUE ORDER BY created_at DESC",[uid(ctx)]);
@@ -820,6 +827,7 @@ bot.hears("👥 Invite", async ctx => {
   return ctx.reply(msg,mainMenu);
 });
 bot.hears("💳 Wallet", async ctx => {
+  await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
   const u=await userRow(uid(ctx));
   if(u.wallet) return ctx.reply("💳 YOUR WALLET\\n\\nCurrent wallet:\\n"+u.wallet,mainMenu);
@@ -828,6 +836,7 @@ bot.hears("💳 Wallet", async ctx => {
 });
 bot.hears("💸 Withdraw", async ctx => startWithdrawal(ctx));
 bot.hears("🎯 Tasks", async ctx => {
+  await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
   const t=await db.query("SELECT * FROM tasks WHERE active=TRUE ORDER BY id");
   const done=await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE",[uid(ctx)]);
@@ -837,12 +846,14 @@ bot.hears("🎯 Tasks", async ctx => {
     (t.rows.length?"\\n\\nSelect a task below:":"\\n\\nThere are currently no available tasks."),Markup.inlineKeyboard(rows));
 });
 bot.hears("📈 Statistics", async ctx => {
+  await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
   const u=await db.query("SELECT COUNT(*) AS n FROM users");
   const w=await db.query("SELECT COALESCE(SUM(payout_amount),0) AS paid,COUNT(*) FILTER(WHERE status='paid') AS count FROM withdrawals WHERE status='paid'");
   return ctx.reply("📈 CHRISTMAS STAR STATISTICS\\n\\n👥 Total users: "+u.rows[0].n+"\\n💸 Total withdrawn: ₦"+money(w.rows[0].paid)+"\\n✅ Total paid: "+w.rows[0].count+"\\n\\nCreated by Elior",mainMenu);
 });
 bot.hears("📩 Support", async ctx => {
+  await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
   await stateSet(uid(ctx),"support");
   return ctx.reply("📩 Send your support message now.",mainMenu);
