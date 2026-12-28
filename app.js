@@ -300,7 +300,7 @@ async function notifyPaymentChannel(text, proof = {}) {
   const chat = channelTarget(target) || target;
   try {
     if (proof.fileId) await bot.telegram.sendPhoto(chat, proof.fileId, {caption:text});
-    else await bot.telegram.sendMessage(chat, text + (proof.link ? "\n\nPayment link:\n" + proof.link : ""));
+    else await bot.telegram.sendMessage(chat, text);
     return true;
   } catch (e) {
     console.error("Payment channel notification failed:", e.message);
@@ -1340,16 +1340,14 @@ bot.on("message", async ctx => {
       } else return ctx.reply("Send a payment link as text or upload a payment photo.");
       await db.query("UPDATE users SET total_withdrawals=total_withdrawals+$1 WHERE user_id=$2", [w.payout_amount,w.user_id]);
       await stateClear(id);
-      const paidTo=await setting("payment_channel","Not configured");
-      const paymentProof=paymentFileId?"Payment photo attached":(paymentLink||"Not provided");
+      const paidTo=paymentFileId?"Payment photo attached":(paymentLink||"Not provided");
       await notifyPaymentChannel("✅ NEW WITHDRAWAL PAID\n\nUser ID: "+w.user_id+
         "\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+
         "\n\nAmount paid: ⭐"+money(w.payout_amount)+
         "\n\nWallet: "+(w.payout_channel||"Not provided")+
         "\n\nPaid to: "+paidTo+
-        "\n\nStatus: PAID\n\nBot: @"+(await bot.telegram.getMe()).username+
-        "\n\nPayment link: "+paymentProof,
-        {fileId:paymentFileId,link:paymentLink});
+        "\n\nStatus: PAID\n\nBot: @"+(await bot.telegram.getMe()).username,
+        {fileId:paymentFileId});
       await ctx.reply("✅ Payment recorded and user notified.");
       await dispatchReviewQueue("withdrawals");
       return;
