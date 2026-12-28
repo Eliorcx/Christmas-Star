@@ -380,7 +380,8 @@ async function adminPanel(ctx, edit = false) {
     [["Manage admins","manage_admins"],["Review task submissions","review_task_submissions"]],
     [["Review withdrawal requests","review_withdrawal_requests"],["Review support messages","review_support_messages"]],
     [["Broadcast","broadcast"],["View users","view_users"]],
-    [["Statistics","statistics"],["Back to user menu","back_to_user_menu"]]  ];
+    [["Statistics","statistics"],["Back to user menu","back_to_user_menu"]]
+  ];
   const keyboard = rows.map(row => row.map(([label,action]) => Markup.button.callback(label, "adm:" + action)));
   const text = "⚙️ CHRISTMAS STAR ADMIN PANEL\n\nSelect an administration option:";
   if (edit && ctx.callbackQuery) {
@@ -422,7 +423,8 @@ bot.start(async ctx => {
     for(const c of required){const url=channelButtonUrl(c.link);if(url)buttons.push(Markup.button.url(c.name,url));else message+="\n"+c.name+": "+c.link;}
     if(!required.length)message+="\n\nCurrently there are no channels listed below.";
     const rows=[];for(let i=0;i<buttons.length;i+=2)rows.push(buttons.slice(i,i+2));
-    rows.push([Markup.button.callback("✅ I have joined","verify_join")]);    await ctx.reply(message, Markup.inlineKeyboard(buttons));
+    rows.push([Markup.button.callback("✅ I have joined","verify_join")]);
+    await ctx.reply(message, Markup.inlineKeyboard(rows));
   } catch (e) {
     console.error("Start:", e);
     await ctx.reply("Unable to open the bot right now. Please try again.");
