@@ -314,37 +314,46 @@ async function adminStatsPage(ctx,type="all") {
       db.query("SELECT title,link FROM tasks WHERE active=TRUE AND verification_type='membership' ORDER BY id"),
       setting("payment_channel","")
     ]);
-    const entries=chans.rows.map(x=>({name:x.channel_name,link:x.channel_link,kind:x.channel_type==="join"?"Compulsory Channel":"Normal Channel"}));
-    for(const t of tasks.rows) entries.push({name:t.title,link:t.link,kind:"Auto Verify Task Channel"});
-    if(payment&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment,kind:"Payment Channel"});
+    const entries=chans.rows.map(x=>({name:x.channel_name,link:x.channel_link}));
+    for(const t of tasks.rows) entries.push({name:t.title,link:t.link});
+    if(payment&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment});
     const seen=new Set();
     const unique=entries.filter(x=>{const key=channelTarget(x.link)||String(x.link||"").trim();if(!key||seen.has(key))return false;seen.add(key);return true;});
-    let msg="📢 CHANNEL STATISTICS\n\n";
+    let msg="📢 CHANNEL STATISTICS\\n\\n";
     if(!unique.length) msg+="No channels configured.";
     for(const ch of unique) {
       const target=channelTarget(ch.link);
-      msg+=ch.name+" ("+ch.kind+")\n";
-      msg+="Channel link: "+ch.link+"\n";
+      msg+=ch.name+"\\n";
       try {
         const chat=await bot.telegram.getChat(target);
-        const totalMembers=await bot.telegram.getChatMembersCount(target);
         const tracked=await db.query(`
-          SELECT COUNT(*)::int AS total
+          SELECT user_id,username,first_name,last_name,event_at
           FROM (
-            SELECT DISTINCT ON (user_id) user_id,event_type
+            SELECT DISTINCT ON (user_id)
+              user_id,username,first_name,last_name,event_type,event_at,id
             FROM channel_membership_events
             WHERE chat_id=$1
             ORDER BY user_id,event_at DESC,id DESC
           ) latest
           WHERE event_type='joined'
+          ORDER BY event_at DESC
+          LIMIT 50
         `,[String(chat.id)]);
-        msg+="Current channel members: "+totalMembers+"\n";
-        msg+="New members since tracking began (still in channel): "+tracked.rows[0].total+"\n\n";
+        if(!tracked.rows.length) {
+          msg+="No new members yet.\\n\\n";
+        } else {
+          for(const person of tracked.rows) {
+            const display=person.username
+              ? "@"+person.username
+              : [person.first_name,person.last_name].filter(Boolean).join(" ") || "Telegram user";
+            msg+="• "+display+"\\n";
+          }
+          msg+="\\n";
+        }
       } catch(e) {
-        msg+="Could not read live channel data: "+e.message+"\n\n";
+        msg+="Could not read channel join records.\\n\\n";
       }
     }
-    msg+="The new-member count starts from when tracking was enabled. Existing members are not counted. When a tracked member leaves, the count decreases; if they rejoin, they count once again.";
     return ctx.reply(msg,back("admstats:all"));
   }
   if(type==="withdrawals") {
