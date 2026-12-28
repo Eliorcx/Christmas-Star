@@ -219,6 +219,40 @@ async function showNextSupport(ctx) {
   const x=r.rows[0],count=await db.query("SELECT COUNT(*) FROM support_messages WHERE status='pending'");
   return ctx.reply("📩 SUPPORT QUEUE\n\nMessage: #"+x.id+"\nPending in queue: "+count.rows[0].count+"\nName: "+x.first_name+"\nUsername: "+(x.username?"@"+x.username:"None")+"\nUser ID: "+x.user_id+"\nReceived: "+new Date(x.created_at).toLocaleString("en-NG")+"\n\nMessage:\n"+x.message,Markup.inlineKeyboard([[Markup.button.callback("↩️ Reply","support_reply:"+x.id)],[Markup.button.callback("🔄 Refresh queue","support_queue"),Markup.button.callback("⚙️ Admin panel","admin_back")]]));
 }
+
+async function adminStatsPage(ctx,type="all") {
+  if(type==="tasks") {
+    const a=await db.query("SELECT COUNT(*) AS active FROM tasks WHERE active=TRUE");
+    const r=await db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending,COUNT(*) FILTER(WHERE status='approved') AS approved,COUNT(*) FILTER(WHERE status='rejected') AS rejected FROM task_submissions");
+    const x=r.rows[0];
+    return ctx.reply("🎯 TASK STATISTICS\\n\\nActive tasks: "+a.rows[0].active+"\\nSubmissions: "+x.total+"\\nPending: "+x.pending+"\\nApproved: "+x.approved+"\\nRejected: "+x.rejected,back("admstats:all"));
+  }
+  if(type==="withdrawals") {
+    const r=await db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending,COUNT(*) FILTER(WHERE status='paid') AS paid,COUNT(*) FILTER(WHERE status='declined') AS declined,COALESCE(SUM(payout_amount) FILTER(WHERE status='paid'),0) AS payout FROM withdrawals");
+    const x=r.rows[0];
+    return ctx.reply("💸 WITHDRAWAL STATISTICS\\n\\nRequests: "+x.total+"\\nPending: "+x.pending+"\\nPaid: "+x.paid+"\\nDeclined: "+x.declined+"\\nTotal payout: ₦"+money(x.payout),back("admstats:all"));
+  }
+  if(type==="referrals") {
+    const r=await db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE referral_reward_paid) AS rewarded FROM users WHERE referred_by IS NOT NULL");
+    return ctx.reply("👥 REFERRAL STATISTICS\\n\\nReferrals: "+r.rows[0].total+"\\nRewards credited: "+r.rows[0].rewarded,back("admstats:all"));
+  }
+  if(type==="support") {
+    const r=await db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending,COUNT(*) FILTER(WHERE status='replied') AS replied FROM support_messages");
+    const x=r.rows[0];
+    return ctx.reply("📩 SUPPORT STATISTICS\\n\\nMessages: "+x.total+"\\nPending: "+x.pending+"\\nReplied: "+x.replied,back("admstats:all"));
+  }
+  const [u,t,w,f,p]=await Promise.all([
+    db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE verified) AS verified,COALESCE(SUM(balance),0) AS balance FROM users"),
+    db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE active) AS active FROM tasks"),
+    db.query("SELECT COUNT(*) FILTER(WHERE status='pending') AS pending,COUNT(*) FILTER(WHERE status='paid') AS paid,COALESCE(SUM(payout_amount) FILTER(WHERE status='paid'),0) AS payout FROM withdrawals"),
+    db.query("SELECT COUNT(*) AS total FROM users WHERE referred_by IS NOT NULL"),
+    db.query("SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE status='pending') AS pending FROM support_messages")
+  ]);
+  const x=w.rows[0],y=p.rows[0];
+  return ctx.reply("📊 CHRISTMAS STAR STATISTICS\\n\\nUsers: "+u.rows[0].total+" (Verified: "+u.rows[0].verified+")\\nCombined balances: ₦"+money(u.rows[0].balance)+"\\n\\nActive tasks: "+t.rows[0].active+" (Total: "+t.rows[0].total+")\\nPending withdrawals: "+x.pending+"\\nPaid withdrawals: "+x.paid+"\\nTotal payout: ₦"+money(x.payout)+"\\n\\nReferrals: "+f.rows[0].total+"\\nSupport messages: "+y.total+" (Pending: "+y.pending+")",
+    Markup.inlineKeyboard([[Markup.button.callback("Task statistics","admstats:tasks"),Markup.button.callback("Withdrawal statistics","admstats:withdrawals")],[Markup.button.callback("Referral statistics","admstats:referrals"),Markup.button.callback("Support statistics","admstats:support")],[Markup.button.callback("View users","adm:view_users"),Markup.button.callback("Admin panel","admin_back")]]));
+}
+
 async function adminPanel(ctx, edit = false) {
   const rows = [
     ["Add for-join channel", "Remove for-join channel"],
@@ -231,7 +265,7 @@ async function adminPanel(ctx, edit = false) {
     ["Add admin", "Manage admins"],
     ["Review task submissions", "Review withdrawal requests"],
     ["Review support messages", "Broadcast"],
-    ["View users"],
+    ["View users", "Statistics"],
     ["Back to user menu"]
   ];
   const keyboard = rows.map(row => row.map(label =>
@@ -540,6 +574,7 @@ bot.action(/^adm:/, async ctx => {
     review_support_messages: ["support_queue", "Open pending support messages."],
     broadcast: ["broadcast", "Send the broadcast message. Text and photos with captions are supported."],
     view_users: ["view_users", "Showing the latest registered users."],
+    statistics: ["statistics", "Opening admin statistics."],
     manage_admins: ["manage_admins", "Choose an admin to remove."],
     start_bot: ["toggle_bot", "true"],
     stop_bot: ["toggle_bot", "false"],
@@ -556,6 +591,7 @@ bot.action(/^adm:/, async ctx => {
     return ctx.reply(prompt === "true" ? "✅ Bot started." : "⏸ Bot stopped for users.");
   }
   if (state === "menu") return showMenu(ctx);
+  if (state === "statistics") return adminStatsPage(ctx,"all");
   if (state === "view_users") {
     const r = await db.query("SELECT user_id,username,first_name,balance FROM users ORDER BY created_at DESC LIMIT 30");
     let msg = "👥 RECENT USERS\n\n";
@@ -582,6 +618,13 @@ bot.action(/^adm:/, async ctx => {
   await stateSet(uid(ctx), state);
   await ctx.reply(prompt, back("admin_back"));
 });
+
+bot.action(/^admstats:(all|tasks|withdrawals|referrals|support)$/,async ctx=>{
+  await ctx.answerCbQuery();
+  if(!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
+  return adminStatsPage(ctx,ctx.match[1]);
+});
+
 bot.action("admin_back", async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
