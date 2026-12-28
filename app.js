@@ -423,9 +423,8 @@ bot.start(async ctx => {
     for(const c of required){const url=channelButtonUrl(c.link);if(url)buttons.push(Markup.button.url(c.name,url));else message+="\n"+c.name+": "+c.link;}
     if(!required.length)message+="\n\nCurrently there are no channels listed below.";
     const rows=[];for(let i=0;i<buttons.length;i+=2)rows.push(buttons.slice(i,i+2));
-    if(rows.length) await ctx.reply(message, Markup.inlineKeyboard(rows));
-    else await ctx.reply(message);
-    await ctx.reply("After joining all the channels above, tap the button below so I can verify your membership.", Markup.inlineKeyboard([[Markup.button.callback("✅ I have joined","verify_join")]]));
+    rows.push([Markup.button.callback("✅ I have joined","verify_join")]);
+    await ctx.reply(message, Markup.inlineKeyboard(rows));
   } catch (e) {
     console.error("Start:", e);
     await ctx.reply("Unable to open the bot right now. Please try again.");
