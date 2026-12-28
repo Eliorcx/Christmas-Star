@@ -328,6 +328,7 @@ async function adminPanel(ctx, edit = false) {
   const rows = [
     [["Add for-join channel","add_for_join_channel"],["Remove for-join channel","remove_for_join_channel"]],
     [["Add task","add_task"],["Add task reward","add_task_reward"]],
+    [["Add balance","add_balance"],["Remove balance","remove_balance"]],
     [["Remove task","remove_task"],["Add normal channel","add_normal_channel"]],
     [["Remove normal channel","remove_normal_channel"],["Set minimum withdrawal","set_minimum_withdrawal"]],
     [["Set maximum withdrawal","set_maximum_withdrawal"],["Set fee","set_fee"]],
@@ -684,6 +685,8 @@ bot.action(/^adm:(.+)$/, async ctx => {
     remove_normal_channel: ["remove_normal", "Choose a normal channel to remove."],
     add_task: ["task_title", "Send the new task title."],
     add_task_reward: ["task_reward_choose", "Choose the task whose reward you want to set."],
+    add_balance: ["balance_add_user", "Enter the Telegram user ID to add Stars to."],
+    remove_balance: ["balance_remove_user", "Enter the Telegram user ID to remove Stars from."],
     remove_task: ["remove_task", "Choose the task to remove."],
     set_minimum_withdrawal: ["set_min", "Enter the minimum withdrawal amount in Stars."],
     set_maximum_withdrawal: ["set_max", "Enter the maximum withdrawal amount in Stars. Enter 0 for no maximum."],
@@ -707,6 +710,7 @@ bot.action(/^adm:(.+)$/, async ctx => {
   const item = map[a];
   if (!item) return ctx.reply("⚠️ Unregistered admin action: " + a + ". Please report this button so it can be connected.");
   const [state, prompt] = item;
+  if ((state === "balance_add_user" || state === "balance_remove_user") && !isOwner(ctx)) return ctx.reply("Only the bot owner can adjust user balances.");
   if (state === "task_queue") return showNextTaskSubmission(ctx);
   if (state === "withdraw_queue") return showNextWithdrawal(ctx);
   if (state === "support_queue") return showNextSupport(ctx);
@@ -1017,15 +1021,31 @@ bot.on("message", async ctx => {
       return ctx.reply("Send the task link, or type NONE if no link is needed.");
     }
     if (s.state === "task_link") {
-      await stateSet(id,"task_create_reward",{...s.data,link:text?.toUpperCase()==="NONE"?null:text});
-      return ctx.reply("Enter the reward amount in Stars. The task will only become available after its reward is saved.");
-    }
-    if (s.state === "task_create_reward") {
-      const amount=Number(text);
-      if (!Number.isFinite(amount)||amount<0) return ctx.reply("Enter a valid non-negative reward amount.");
-      await db.query("INSERT INTO tasks(title,description,link,reward) VALUES($1,$2,$3,$4)",[s.data.title,s.data.description,s.data.link,amount]);
+      const link=text?.toUpperCase()==="NONE"?null:text;
+      await db.query("INSERT INTO tasks(title,description,link,reward) VALUES($1,$2,$3,0)",[s.data.title,s.data.description,link]);
       await stateClear(id);
-      return ctx.reply("✅ Task created and published.\nReward: ⭐"+money(amount));
+      return ctx.reply("✅ Task created and published.\nReward: ⭐0.00\n\nUse Add task reward in the admin panel whenever you want to set its reward.");
+    }
+    if (s.state === "balance_add_user" || s.state === "balance_remove_user") {
+      if (!isOwner(ctx)) { await stateClear(id); return ctx.reply("Only the bot owner can adjust user balances."); }
+      if (!/^\\d+$/.test(text||"")) return ctx.reply("Enter a valid numeric Telegram user ID.");
+      const target=await userRow(text);
+      if (!target) return ctx.reply("That user is not registered. Enter a registered user's Telegram ID.");
+      const mode=s.state==="balance_add_user"?"add":"remove";
+      await stateSet(id,mode==="add"?"balance_add_amount":"balance_remove_amount",{targetId:String(text)});
+      return ctx.reply("Enter the amount of Stars to "+mode+".");
+    }
+    if (s.state === "balance_add_amount" || s.state === "balance_remove_amount") {
+      if (!isOwner(ctx)) { await stateClear(id); return ctx.reply("Only the bot owner can adjust user balances."); }
+      const amount=Number(text);
+      if (!Number.isFinite(amount)||amount<=0||!/^\\d+(?:\\.\\d{1,2})?$/.test(text||"")) return ctx.reply("Enter a valid positive amount in Stars (up to 2 decimal places).");
+      const targetId=s.data.targetId;
+      const result=s.state==="balance_add_amount"
+        ? await db.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2 RETURNING balance",[amount,targetId])
+        : await db.query("UPDATE users SET balance=balance-$1 WHERE user_id=$2 AND balance >= $1 RETURNING balance",[amount,targetId]);
+      if (!result.rows.length) return ctx.reply("❌ The user was not found or does not have enough Stars. No balance was changed.");
+      await stateClear(id);
+      return ctx.reply("✅ Balance updated successfully.\nUser ID: "+targetId+"\nNew balance: ⭐"+money(result.rows[0].balance),back("admin_back"));
     }
     if (s.state === "set_task_reward") {
       const amount = Number(text);
