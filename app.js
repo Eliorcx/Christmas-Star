@@ -60,7 +60,6 @@ async function init() {
   await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet TEXT");
   await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid BOOLEAN NOT NULL DEFAULT FALSE");
   await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_amount NUMERIC(20,2) NOT NULL DEFAULT 0");
-  await db.query("UPDATE users SET referral_reward_amount=COALESCE(NULLIF((SELECT setting_value FROM settings WHERE setting_key='referral_reward'),'')::numeric,0) WHERE referral_reward_paid=TRUE AND referral_reward_amount=0");
   await db.query(`
     CREATE TABLE IF NOT EXISTS settings (
       setting_key TEXT PRIMARY KEY, setting_value TEXT
@@ -140,6 +139,7 @@ async function init() {
   for (const [k, v] of Object.entries(defaults)) {
     await db.query("INSERT INTO settings(setting_key,setting_value) VALUES($1,$2) ON CONFLICT(setting_key) DO NOTHING", [k, v]);
   }
+  await db.query("UPDATE users SET referral_reward_amount=COALESCE(NULLIF((SELECT setting_value FROM settings WHERE setting_key='referral_reward'),'')::numeric,0) WHERE referral_reward_paid=TRUE AND referral_reward_amount=0");
   // Remove the old hard-coded default minimum; 0 means no minimum is imposed.
   await db.query("UPDATE settings SET setting_value='0' WHERE setting_key='minimum_withdrawal' AND setting_value='500'");
   console.log("Christmas-Star database ready.");
