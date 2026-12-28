@@ -245,18 +245,18 @@ async function adminStatsPage(ctx,type="all") {
   }
   if(type==="channels") {
     const chans=await db.query("SELECT channel_name,channel_link FROM channels WHERE channel_type='join' ORDER BY id");
-    const users=await db.query("SELECT user_id FROM users ORDER BY user_id");
     let msg="📢 COMPULSORY CHANNEL STATISTICS\\n\\n";
     if(!chans.rows.length) msg+="No compulsory channels configured.";
     for(const ch of chans.rows) {
-      const target=channelTarget(ch.channel_link); let joined=0,failed=0;
-      for(const user of users.rows) {
-        try { const m=await bot.telegram.getChatMember(target,String(user.user_id)); if(["creator","administrator","member"].includes(m.status)) joined++; }
-        catch(e) { failed++; }
+      const target=channelTarget(ch.channel_link);
+      try {
+        const joined=await bot.telegram.getChatMemberCount(target);
+        msg+=ch.channel_name+"\\nCurrent channel members: "+joined+"\\n\\n";
+      } catch(e) {
+        msg+=ch.channel_name+"\\nCould not read member count: "+e.message+"\\n\\n";
       }
-      msg+=ch.channel_name+"\\nCurrent joined members: "+joined+(failed?"\\nUnable to verify: "+failed:"")+"\\n\\n";
     }
-    msg+="Counts are checked live against Telegram. Users who leave are excluded.";
+    msg+="Counts are read live from Telegram, so people who leave are deducted automatically.";
     return ctx.reply(msg,back("admstats:all"));
   }
   if(type==="withdrawals") {
