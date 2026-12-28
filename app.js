@@ -618,7 +618,7 @@ bot.action("withdraw_confirm", async ctx => {
   // Withdrawal requests remain in the persistent sequential review queue.
 });
 
-bot.hears(/^admin panel$/i, async ctx => {
+bot.command("admin", async ctx => {
   if (!(await isAdmin(ctx))) return ctx.reply("❌ You are not authorized.");
   await adminPanel(ctx);
 });
@@ -627,9 +627,9 @@ bot.action(/^adm:(.+)$/, async ctx => {
   if (!(await isAdmin(ctx))) return ctx.reply("❌ Unauthorized.");
   const a = ctx.match[1];
   const map = {
-    add_for_join_channel: ["channel_join", "Send the channel name, then its public link or @username."],
+    add_for_join_channel: ["channel_join", "Enter the channel title. This is the display name that will appear in the bot and statistics."],
     remove_for_join_channel: ["remove_join", "Choose a mandatory channel to remove."],
-    add_normal_channel: ["channel_normal", "Send the channel name, then its link."],
+    add_normal_channel: ["channel_normal", "Enter the channel title. This is the display name that will appear in the bot and statistics."],
     remove_normal_channel: ["remove_normal", "Choose a normal channel to remove."],
     add_task: ["task_title", "Send the new task title."],
     add_task_reward: ["task_reward_choose", "Choose the task whose reward you want to set."],
@@ -914,7 +914,7 @@ bot.on("message", async ctx => {
     if (s.state === "channel_join" || s.state === "channel_normal") {
       if (!text) return ctx.reply("Send the channel name as text.");
       await stateSet(id, s.state+"_link", { name: text });
-      return ctx.reply("Now send the channel's public link or @username.");
+      return ctx.reply("Now enter the channel's public link or @username.");
     }
     if (s.state === "channel_join_link" || s.state === "channel_normal_link") {
       if (!text) return ctx.reply("Send a public channel @username/link or numeric channel ID.");
