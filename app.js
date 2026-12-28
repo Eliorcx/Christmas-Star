@@ -32,6 +32,25 @@ const db = new Pool({
   ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : false
 });
 
+// A dedicated PostgreSQL session lock prevents duplicate instances from polling Telegram.
+const STARTUP_LOCK_ID = 724190269;
+let startupLockClient = null;
+let botLaunched = false;
+let shuttingDown = false;
+
+async function releaseStartupLock() {
+  if (!startupLockClient) return;
+  const client = startupLockClient;
+  startupLockClient = null;
+  try {
+    await client.query("SELECT pg_advisory_unlock($1)", [STARTUP_LOCK_ID]);
+  } catch (e) {
+    console.error("Could not release startup lock cleanly:", e.message);
+  } finally {
+    client.release();
+  }
+}
+
 const money = n => Number(n || 0).toLocaleString("en-NG", {
   minimumFractionDigits: 2, maximumFractionDigits: 2
 });
@@ -1494,7 +1513,20 @@ bot.on("chat_member", async ctx => {
 bot.catch((err, ctx) => console.error("Bot error on update", ctx.update?.update_id, err));
 async function start() {
   await init();
+
+  startupLockClient = await db.connect();
+  const lockResult = await startupLockClient.query(
+    "SELECT pg_try_advisory_lock($1) AS locked",
+    [STARTUP_LOCK_ID]
+  );
+  if (!lockResult.rows[0]?.locked) {
+    await releaseStartupLock();
+    throw new Error("Another Christmas-Star instance already holds the Telegram polling lock. This instance will not start polling.");
+  }
+  console.log("Telegram polling startup lock acquired.");
+
   await bot.launch({allowedUpdates:["message","edited_message","channel_post","edited_channel_post","callback_query","my_chat_member","chat_member"]});
+  botLaunched = true;
   console.log("Christmas-Star bot is running.");
 
   // Background maintenance checks durable queues; admin decisions remain manual.
@@ -1528,6 +1560,25 @@ async function start() {
   const maintenanceTimer = setInterval(backgroundMaintenance, 60 * 1000);
   maintenanceTimer.unref?.();
 }
-start().catch(err => { console.error("Startup failed:", err); process.exit(1); });
-process.once("SIGINT", () => { bot.stop("SIGINT"); db.end(); });
-process.once("SIGTERM", () => { bot.stop("SIGTERM"); db.end(); });
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log("Shutting down Christmas-Star (" + signal + ")...");
+  if (botLaunched) {
+    try { bot.stop(signal); } catch (e) { console.error("Bot stop warning:", e.message); }
+    botLaunched = false;
+  }
+  await releaseStartupLock();
+  try { await db.end(); } catch (e) { console.error("Database shutdown warning:", e.message); }
+  if (healthServer.listening) {
+    await new Promise(resolve => healthServer.close(resolve));
+  }
+}
+
+start().catch(async err => {
+  console.error("Startup failed:", err);
+  await releaseStartupLock();
+  process.exit(1);
+});
+process.once("SIGINT", () => { shutdown("SIGINT").catch(err => console.error("Shutdown failed:", err)); });
+process.once("SIGTERM", () => { shutdown("SIGTERM").catch(err => console.error("Shutdown failed:", err)); });
