@@ -103,6 +103,7 @@ async function init() {
   await db.query("CREATE INDEX IF NOT EXISTS withdrawals_pending_queue_idx ON withdrawals(status, created_at, id)");
   await db.query("CREATE INDEX IF NOT EXISTS task_submissions_pending_queue_idx ON task_submissions(status, created_at, id)");
   await db.query("CREATE INDEX IF NOT EXISTS support_pending_queue_idx ON support_messages(status, created_at, id)");
+  await db.query("CREATE TABLE IF NOT EXISTS admin_review_queue (queue_type TEXT PRIMARY KEY CHECK(queue_type IN ('support','tasks','withdrawals')), active_item_id BIGINT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
   await db.query(`
     CREATE TABLE IF NOT EXISTS channels (
       id SERIAL PRIMARY KEY, channel_name TEXT NOT NULL,
@@ -266,6 +267,80 @@ async function sendAdminNotification(send) {
       console.error("Admin notification failed for", recipients[i], results[i].reason?.message || results[i].reason);
     }
   }
+}
+async function dispatchReviewQueue(type) {
+  const configs = {
+    support: {
+      table: "support_messages",
+      select: "SELECT s.id,s.user_id,s.message,s.created_at,u.username,u.first_name FROM support_messages s JOIN users u ON u.user_id=s.user_id WHERE s.status='pending' ORDER BY s.created_at ASC,s.id ASC LIMIT 1",
+      pending: "SELECT 1 FROM support_messages WHERE id=$1 AND status='pending'",
+      send: async (adminId,x,count) => bot.telegram.sendMessage(adminId,
+        "📩 SUPPORT QUEUE\n\nMessage: #"+x.id+"\nPending in queue: "+count+
+        "\nName: "+(x.first_name||"Telegram user")+"\nUsername: "+(x.username?"@"+x.username:"None")+
+        "\nUser ID: "+x.user_id+"\nReceived: "+new Date(x.created_at).toLocaleString("en-NG")+
+        "\n\nMessage:\n"+x.message,
+        Markup.inlineKeyboard([[Markup.button.callback("↩️ Reply","support_reply:"+x.id),Markup.button.callback("⏭ Ignore","support_ignore:"+x.id)]]))
+    },
+    tasks: {
+      table: "task_submissions",
+      select: "SELECT s.id,s.user_id,s.proof_file_id,s.created_at,t.title,t.reward,u.username,u.first_name FROM task_submissions s JOIN tasks t ON t.id=s.task_id JOIN users u ON u.user_id=s.user_id WHERE s.status='pending' AND t.verification_type='screenshot' ORDER BY s.created_at ASC,s.id ASC LIMIT 1",
+      pending: "SELECT 1 FROM task_submissions WHERE id=$1 AND status='pending'",
+      send: async (adminId,x,count) => bot.telegram.sendPhoto(adminId,x.proof_file_id,{
+        caption:"🎯 TASK REVIEW QUEUE\n\nSubmission: #"+x.id+"\nPending in queue: "+count+
+          "\nTask: "+x.title+"\nReward: ⭐"+money(x.reward)+
+          "\nUser: "+(x.username?"@"+x.username:(x.first_name||"Telegram user"))+
+          "\nUser ID: "+x.user_id+"\nSubmitted: "+new Date(x.created_at).toLocaleString("en-NG"),
+        ...Markup.inlineKeyboard([[Markup.button.callback("✅ Approve","task_review:approve:"+x.id),Markup.button.callback("❌ Decline","task_review:reject:"+x.id)]])
+      })
+    },
+    withdrawals: {
+      table: "withdrawals",
+      select: "SELECT w.*,u.username,u.first_name FROM withdrawals w JOIN users u ON u.user_id=w.user_id WHERE w.status='pending' ORDER BY w.created_at ASC,w.id ASC LIMIT 1",
+      pending: "SELECT 1 FROM withdrawals WHERE id=$1 AND status='pending'",
+      send: async (adminId,w,count) => bot.telegram.sendMessage(adminId,
+        "💸 WITHDRAWAL REVIEW QUEUE\n\nRequest: #"+w.id+"\nPending in queue: "+count+
+        "\nUser: "+(w.username?"@"+w.username:(w.first_name||"Telegram user"))+
+        "\nUser ID: "+w.user_id+"\nRequested: ⭐"+money(w.amount)+
+        "\nFee: ⭐"+money(w.fee)+"\nPayout: ⭐"+money(w.payout_amount)+
+        "\nWallet: "+w.payout_channel+"\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG"),
+        Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+w.id),Markup.button.callback("❌ Decline","wd_decline:"+w.id)]]))
+    }
+  };
+  const config=configs[type];
+  if(!config) throw new Error("Unknown review queue: "+type);
+  const client=await db.connect();
+  let item=null,count=0;
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock($1)",[724190270+({support:1,tasks:2,withdrawals:3}[type])]);
+    await client.query("INSERT INTO admin_review_queue(queue_type) VALUES($1) ON CONFLICT(queue_type) DO NOTHING",[type]);
+    const state=await client.query("SELECT active_item_id FROM admin_review_queue WHERE queue_type=$1 FOR UPDATE",[type]);
+    const activeId=state.rows[0]?.active_item_id;
+    if(activeId) {
+      const active=await client.query(config.pending,[activeId]);
+      if(active.rows.length) {
+        await client.query("COMMIT");
+        return;
+      }
+    }
+    const next=await client.query(config.select);
+    if(!next.rows.length) {
+      await client.query("UPDATE admin_review_queue SET active_item_id=NULL,updated_at=NOW() WHERE queue_type=$1",[type]);
+      await client.query("COMMIT");
+      return;
+    }
+    item=next.rows[0];
+    const pendingCount=await client.query("SELECT COUNT(*)::int AS total FROM "+config.table+" WHERE status='pending'");
+    count=pendingCount.rows[0].total;
+    await client.query("UPDATE admin_review_queue SET active_item_id=$2,updated_at=NOW() WHERE queue_type=$1",[type,item.id]);
+    await client.query("COMMIT");
+  } catch(e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally { client.release(); }
+  const recipients=await admins();
+  const results=await Promise.allSettled(recipients.map(adminId=>config.send(adminId,item,count)));
+  results.forEach((result,index)=>{if(result.status==="rejected") console.error("Queue notification failed:",type,recipients[index],result.reason?.message||result.reason);});
 }
 async function showNextTaskSubmission(ctx) {
   const r = await db.query(`SELECT s.id,s.user_id,s.proof_file_id,s.created_at,t.title,t.reward,u.username,u.first_name
@@ -771,8 +846,7 @@ bot.action("withdraw_confirm", async ctx => {
       "\nUser: "+requester+"\nUser ID: "+item.user_id+
       "\nRequested: ⭐"+money(item.amount)+"\nFee: ⭐"+money(item.fee)+
       "\nPayout: ⭐"+money(item.payout_amount)+"\nWallet: "+item.payout_channel;
-    await sendAdminNotification(adminId => bot.telegram.sendMessage(adminId,message,
-      Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+item.id),Markup.button.callback("❌ Decline","wd_decline:"+item.id)]])));
+    await dispatchReviewQueue("withdrawals");
   }
 });
 
@@ -961,7 +1035,7 @@ bot.action(/^wd_refund:(\d+):(yes|no)$/, async ctx => {
     "\nAmount to be paid: ⭐"+money(w.payout_amount)+"\nStatus: DECLINED\nRefunded: "+(refund?"Yes":"No")+
     "\nBot: @"+(await bot.telegram.getMe()).username);
   await ctx.reply("Withdrawal declined. User and payment channel notified.");
-  await showNextWithdrawal(ctx);
+  await dispatchReviewQueue("withdrawals");
 });
 
 
@@ -1055,8 +1129,7 @@ bot.on("message", async ctx => {
         "\nName: "+senderName+"\nUser ID: "+id+
         "\nReceived: "+new Date().toLocaleString("en-NG")+
         "\n\nMessage:\n"+text;
-      await sendAdminNotification(adminId => bot.telegram.sendMessage(adminId,supportMessage,
-        Markup.inlineKeyboard([[Markup.button.callback("↩️ Reply","support_reply:"+r.rows[0].id),Markup.button.callback("⏭ Ignore","support_ignore:"+r.rows[0].id)]])));
+      await dispatchReviewQueue("support");
       return;
     }
     if (s.state === "wallet" || s.state === "withdraw_wallet_after_amount") {
@@ -1091,10 +1164,7 @@ bot.on("message", async ctx => {
       const taskCaption = "🎯 NEW TASK SCREENSHOT\n\nSubmission: #"+r.rows[0].id+
         "\nTask: "+task.rows[0].title+"\nUser: "+submitterName+
         "\nUser ID: "+id+"\nSubmitted: "+new Date().toLocaleString("en-NG");
-      await sendAdminNotification(adminId => bot.telegram.sendPhoto(adminId,fileId,{
-        caption:taskCaption,
-        ...Markup.inlineKeyboard([[Markup.button.callback("✅ Approve","task_review:approve:"+r.rows[0].id),Markup.button.callback("❌ Decline","task_review:reject:"+r.rows[0].id)]])
-      }));
+      await dispatchReviewQueue("tasks");
       return;
     }
     if (!admin) return;
@@ -1226,7 +1296,8 @@ bot.on("message", async ctx => {
         "\nAmount requested: ⭐"+money(w.amount)+"\nFee: ⭐"+money(w.fee)+
         "\nAmount paid: ⭐"+money(w.payout_amount)+"\nStatus: PAID\nBot: @"+(await bot.telegram.getMe()).username);
       await ctx.reply("✅ Payment recorded and user notified.");
-      return showNextWithdrawal(ctx);
+      await dispatchReviewQueue("withdrawals");
+      return;
     }
     if (s.state === "task_reason") {
       if (!text) return ctx.reply("Please enter the reason in a text message.");
@@ -1252,7 +1323,7 @@ bot.on("message", async ctx => {
       } catch(e) { console.error("Task rejection notification failed:",e.message); }
       try { await ctx.editMessageCaption("❌ REVIEWED — DECLINED\nSubmission #"+submissionId+"\nUser ID: "+sub.user_id+"\nReason: "+text,{reply_markup:{inline_keyboard:[]}}); } catch {}
       await ctx.reply("❌ Task submission declined. User notified with the reason.");
-      return showNextTaskSubmission(ctx);
+      return dispatchReviewQueue("tasks");
     }
     if (s.state === "withdraw_reason") {
       if (!text) return ctx.reply("Enter a reason in text.");
@@ -1270,7 +1341,8 @@ bot.on("message", async ctx => {
       await bot.telegram.sendMessage(String(r.rows[0].user_id), "📩 Support reply:\n\n"+text);
       await stateClear(id);
       await ctx.reply("Reply sent successfully.");
-      return showNextSupport(ctx);
+      await dispatchReviewQueue("support");
+      return;
     }
   } catch (e) {
     console.error("Message handler:", e);
@@ -1295,7 +1367,7 @@ bot.action(/^support_ignore:(\d+)$/, async ctx => {
   const current=await stateGet(uid(ctx));
   if(current?.state==="support_reply" && Number(current.data.supportId)===supportId) await stateClear(uid(ctx));
   await ctx.reply("⏭ Support request ignored. Moving to the next request.");
-  return showNextSupport(ctx);
+  return dispatchReviewQueue("support");
 });
 bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
