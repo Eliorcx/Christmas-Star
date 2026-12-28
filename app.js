@@ -1395,14 +1395,14 @@ bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
   } catch(e) {
     await client.query("ROLLBACK");
     await ctx.reply(e.message);
-    return showNextTaskSubmission(ctx);
+    return dispatchReviewQueue("tasks");
   } finally { client.release(); }
   try {
     await bot.telegram.sendMessage(String(sub.user_id),"🎉 TASK APPROVED!\n\nTask: "+task.title+"\nReward credited: ⭐"+money(task.reward)+"\nYour updated balance: ⭐"+money(newBalance));
   } catch(e) { console.error("Task result notification failed:",e.message); }
   try { await ctx.editMessageCaption("✅ REVIEWED — APPROVED\nSubmission #"+id+"\nUser ID: "+sub.user_id+"\nReward credited: ⭐"+money(task.reward),{reply_markup:{inline_keyboard:[]}}); } catch {}
   await ctx.reply("✅ Approved. ⭐"+money(task.reward)+" credited. User balance: ⭐"+money(newBalance)+".");
-  return showNextTaskSubmission(ctx);
+  return dispatchReviewQueue("tasks");
 });
 bot.action("task_queue",async ctx=>{
   await ctx.answerCbQuery();
