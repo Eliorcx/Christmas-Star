@@ -319,37 +319,32 @@ async function adminStatsPage(ctx,type="all") {
     if(payment&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment,kind:"Payment Channel"});
     const seen=new Set();
     const unique=entries.filter(x=>{const key=channelTarget(x.link)||String(x.link||"").trim();if(!key||seen.has(key))return false;seen.add(key);return true;});
-    let msg="📢 CHANNEL STATISTICS\\n\\n";
+    let msg="📢 CHANNEL STATISTICS\n\n";
     if(!unique.length) msg+="No channels configured.";
     for(const ch of unique) {
       const target=channelTarget(ch.link);
-      msg+=ch.name+" ("+ch.kind+")\\n";
+      msg+=ch.name+" ("+ch.kind+")\n";
+      msg+="Channel link: "+ch.link+"\n";
       try {
         const chat=await bot.telegram.getChat(target);
-        const joined=await bot.telegram.getChatMembersCount(target);
-        msg+="Current channel members: "+joined+"\\n";
-        const [recentJoins,recentLeaves]=await Promise.all([
-          db.query("SELECT user_id,username,first_name,last_name,event_at FROM channel_membership_events WHERE chat_id=$1 AND event_type='joined' ORDER BY event_at DESC,id DESC LIMIT 5",[String(chat.id)]),
-          db.query("SELECT user_id,username,first_name,last_name,event_at FROM channel_membership_events WHERE chat_id=$1 AND event_type='left' ORDER BY event_at DESC,id DESC LIMIT 3",[String(chat.id)])
-        ]);
-        msg+="\\nRecently joined:";
-        if(!recentJoins.rows.length) msg+="\\nNo new joins recorded yet.";
-        for(const person of recentJoins.rows) {
-          const name=[person.first_name,person.last_name].filter(Boolean).join(" ")||"Telegram user";
-          msg+="\\n• "+name+(person.username?" (@"+person.username+")":"")+" — ID: "+person.user_id+" — "+new Date(person.event_at).toLocaleString("en-NG");
-        }
-        msg+="\\n\\nRecently left:";
-        if(!recentLeaves.rows.length) msg+="\\nNo departures recorded yet.";
-        for(const person of recentLeaves.rows) {
-          const name=[person.first_name,person.last_name].filter(Boolean).join(" ")||"Telegram user";
-          msg+="\\n• "+name+(person.username?" (@"+person.username+")":"")+" — ID: "+person.user_id+" — "+new Date(person.event_at).toLocaleString("en-NG");
-        }
-        msg+="\\n\\n";
+        const totalMembers=await bot.telegram.getChatMembersCount(target);
+        const tracked=await db.query(`
+          SELECT COUNT(*)::int AS total
+          FROM (
+            SELECT DISTINCT ON (user_id) user_id,event_type
+            FROM channel_membership_events
+            WHERE chat_id=$1
+            ORDER BY user_id,event_at DESC,id DESC
+          ) latest
+          WHERE event_type='joined'
+        `,[String(chat.id)]);
+        msg+="Current channel members: "+totalMembers+"\n";
+        msg+="New members since tracking began (still in channel): "+tracked.rows[0].total+"\n\n";
       } catch(e) {
-        msg+="Could not read live channel data: "+e.message+"\\n\\n";
+        msg+="Could not read live channel data: "+e.message+"\n\n";
       }
     }
-    msg+="Member totals are fetched live from Telegram. Join/leave history is recorded from the time this update is deployed; earlier history cannot be retrieved.";
+    msg+="The new-member count starts from when tracking was enabled. Existing members are not counted. When a tracked member leaves, the count decreases; if they rejoin, they count once again.";
     return ctx.reply(msg,back("admstats:all"));
   }
   if(type==="withdrawals") {
@@ -1343,7 +1338,7 @@ bot.on("chat_member", async ctx => {
     const nowMember=["creator","administrator","member"].includes(newMember?.status)||(newMember?.status==="restricted"&&newMember?.is_member===true);
     if(wasMember===nowMember) return;
     const person=newMember?.user;
-    if(!person?.id) return;
+    if(!person?.id || person.is_bot) return;
     const eventType=nowMember?"joined":"left";
     await db.query(
       "INSERT INTO channel_membership_events(chat_id,chat_title,user_id,username,first_name,last_name,event_type,event_at) VALUES($1,$2,$3,$4,$5,$6,$7,to_timestamp($8))",
