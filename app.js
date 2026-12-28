@@ -302,7 +302,7 @@ async function adminStatsPage(ctx,type="all") {
     for(const ch of chans.rows) {
       const target=channelTarget(ch.channel_link);
       try {
-        const joined=await bot.telegram.getChatMemberCount(target);
+        const joined=await bot.telegram.getChatMembersCount(target);
         msg+=ch.channel_name+"\nCurrent channel members: "+joined+"\n\n";
       } catch(e) {
         msg+=ch.channel_name+"\nCould not read member count: "+e.message+"\n\n";
@@ -1090,7 +1090,7 @@ bot.on("message", async ctx => {
     }
     if (s.state === "balance_add_user" || s.state === "balance_remove_user") {
       if (!isOwner(ctx)) { await stateClear(id); return ctx.reply("Only the bot owner can adjust user balances."); }
-      if (!/^\\d+$/.test(text||"")) return ctx.reply("Enter a valid numeric Telegram user ID.");
+      if (!/^\d+$/.test(text||"")) return ctx.reply("Enter a valid numeric Telegram user ID.");
       const target=await userRow(text);
       if (!target) return ctx.reply("That user is not registered. Enter a registered user's Telegram ID.");
       const mode=s.state==="balance_add_user"?"add":"remove";
@@ -1100,7 +1100,7 @@ bot.on("message", async ctx => {
     if (s.state === "balance_add_amount" || s.state === "balance_remove_amount") {
       if (!isOwner(ctx)) { await stateClear(id); return ctx.reply("Only the bot owner can adjust user balances."); }
       const amount=Number(text);
-      if (!Number.isFinite(amount)||amount<=0||!/^\\d+(?:\\.\\d{1,2})?$/.test(text||"")) return ctx.reply("Enter a valid positive amount in Stars (up to 2 decimal places).");
+      if (!Number.isFinite(amount)||amount<=0||!/^\d+(?:\.\d{1,2})?$/.test(text||"")) return ctx.reply("Enter a valid positive amount in Stars (up to 2 decimal places).");
       const targetId=s.data.targetId;
       const result=s.state==="balance_add_amount"
         ? await db.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2 RETURNING balance",[amount,targetId])
