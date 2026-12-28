@@ -1562,6 +1562,27 @@ async function acquireStartupLock() {
   }
   return false;
 }
+async function superviseTelegramPolling() {
+  if (shuttingDown) return;
+
+  // Keep the process alive and recover if Telegram polling exits unexpectedly.
+  // Telegraf's launch promise remains pending during normal long polling, so
+  // it must run independently of startup and background maintenance.
+  botLaunched = true;
+  try {
+    await bot.launch({allowedUpdates:["message","edited_message","channel_post","edited_channel_post","callback_query","my_chat_member","chat_member"]});
+    if (!shuttingDown) console.warn("Telegram polling stopped; preparing to restart it.");
+  } catch (e) {
+    if (!shuttingDown) console.error("Telegram polling stopped with an error:", e.message);
+  } finally {
+    botLaunched = false;
+    if (!shuttingDown) {
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      if (!shuttingDown) superviseTelegramPolling();
+    }
+  }
+}
+
 async function start() {
   await init();
 
@@ -1570,9 +1591,9 @@ async function start() {
   const lockAcquired = await acquireStartupLock();
   if (!lockAcquired || shuttingDown) return;
 
-  await bot.launch({allowedUpdates:["message","edited_message","channel_post","edited_channel_post","callback_query","my_chat_member","chat_member"]});
-  botLaunched = true;
-  console.log("Christmas-Star bot is running.");
+  // Start polling under a supervisor so an unexpected polling exit is retried.
+  superviseTelegramPolling();
+  console.log("Christmas-Star Telegram polling supervisor started.");
 
   // Background maintenance checks durable queues; admin decisions remain manual.
   const backgroundMaintenance = async () => {
