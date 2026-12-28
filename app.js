@@ -37,12 +37,12 @@ const money = n => Number(n || 0).toLocaleString("en-NG", {
 });
 const uid = ctx => String(ctx.from.id);
 const isOwner = ctx => OWNER_IDS.includes(uid(ctx));
-const mainMenu = Markup.inlineKeyboard([
-  [Markup.button.callback("📊 Dashboard", "dashboard"), Markup.button.callback("👥 Invite", "referral")],
-  [Markup.button.callback("💳 Wallet", "wallet"), Markup.button.callback("💸 Withdraw", "withdraw")],
-  [Markup.button.callback("🎯 Tasks", "tasks"), Markup.button.callback("📈 Statistics", "statistics")],
-  [Markup.button.callback("📩 Support", "support")]
-]);
+const mainMenu = Markup.keyboard([
+  ["📊 Dashboard", "👥 Invite"],
+  ["💳 Wallet", "💸 Withdraw"],
+  ["🎯 Tasks", "📈 Statistics"],
+  ["📩 Support"]
+]).resize().persistent();
 const back = (target = "main_menu") => Markup.inlineKeyboard([
   [Markup.button.callback("⬅️ Back", target)]
 ]);
@@ -116,12 +116,14 @@ async function init() {
       updated_at TIMESTAMPTZ DEFAULT NOW()
     )`);
   const defaults = {
-    referral_reward: "0", minimum_withdrawal: "500", maximum_withdrawal: "0",
+    referral_reward: "0", minimum_withdrawal: "0", maximum_withdrawal: "0",
     withdrawal_fee: "0", bot_enabled: "true", payment_channel: ""
   };
   for (const [k, v] of Object.entries(defaults)) {
     await db.query("INSERT INTO settings(setting_key,setting_value) VALUES($1,$2) ON CONFLICT(setting_key) DO NOTHING", [k, v]);
   }
+  // Remove the old hard-coded default minimum; 0 means no minimum is imposed.
+  await db.query("UPDATE settings SET setting_value='0' WHERE setting_key='minimum_withdrawal' AND setting_value='500'");
   console.log("Christmas-Star database ready.");
 }
 
@@ -493,7 +495,7 @@ bot.action(/^task:(\d+)$/, async ctx => {
   const task = r.rows[0];
   const s = await db.query("SELECT status FROM task_submissions WHERE user_id=$1 AND task_id=$2", [uid(ctx), task.id]);
   if (s.rows[0]?.status === "approved") return ctx.reply("✅ You have already completed this task.", back("tasks"));
-  if (s.rows[0]?.status === "pending") return ctx.reply("⏳ Your screenshot is already awaiting admin review.", back("tasks"));
+  if (s.rows[0]?.status === "pending") return ctx.reply("⏳ Your screenshot has already been submitted.", back("tasks"));
   await stateSet(uid(ctx), "task_proof", { taskId: task.id });
   await ctx.reply("🎯 " + task.title + "\n\n" + task.description +
     (task.link ? "\n\n🔗 " + task.link : "") +
@@ -567,7 +569,7 @@ async function showWithdrawalConfirmation(ctx,data,wallet) {
     Markup.inlineKeyboard([[Markup.button.callback("✅ Confirm","withdraw_confirm"),Markup.button.callback("❌ Cancel","withdraw_cancel")]]));
 }
 async function createWithdrawal(ctx,amount) {
-  const min=Number(await setting("minimum_withdrawal","500")),max=Number(await setting("maximum_withdrawal","0"));
+  const min=Number(await setting("minimum_withdrawal","0")),max=Number(await setting("maximum_withdrawal","0"));
   const rate=Number(await setting("withdrawal_fee","0")),u=await userRow(uid(ctx));
   if(!Number.isFinite(amount)||amount<=0) return ctx.reply("Enter a valid amount.");
   if(amount<min) return ctx.reply("❌ Minimum withdrawal is ₦"+money(min)+".");
@@ -611,7 +613,7 @@ bot.action("withdraw_confirm", async ctx => {
     return;
   } finally { client.release(); }
   await stateClear(uid(ctx));
-  await ctx.reply("✅ Withdrawal request #" + request + " placed successfully. It has been sent to the admin for review.", back());
+  await ctx.reply("✅ Withdrawal request submitted successfully.", mainMenu);
   const u = await userRow(uid(ctx));
   // Withdrawal requests remain in the persistent sequential review queue.
 });
@@ -800,6 +802,52 @@ bot.action(/^wd_refund:(\d+):(yes|no)$/, async ctx => {
   await showNextWithdrawal(ctx);
 });
 
+
+bot.hears("📊 Dashboard", async ctx => {
+  if (!(await ensureVerified(ctx))) return;
+  const u=await userRow(uid(ctx)),r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);
+  return ctx.reply("📊 YOUR DASHBOARD\\n\\nCurrent balance:\\n₦"+money(u.balance)+"\\n\\nTotal invites: "+r.rows[0].count+"\\nWallet: "+(u.wallet||"Wallet not set"),mainMenu);
+});
+bot.hears("👥 Invite", async ctx => {
+  if (!(await ensureVerified(ctx))) return;
+  const u=await userRow(uid(ctx)),parent=u?.referred_by?await userRow(u.referred_by):null;
+  const r=await db.query("SELECT username,first_name FROM users WHERE referred_by=$1 AND verified=TRUE ORDER BY created_at DESC",[uid(ctx)]);
+  const me=await bot.telegram.getMe();
+  let msg="👥 INVITE MORE, EARN MORE, WITHDRAW MORE\\n\\nTotal invites: "+r.rows.length+"\\n\\nYour invite link:\\nhttps://t.me/"+me.username+"?start="+uid(ctx)+"\\n\\n📊 YOUR REFERRALS\\n\\n";
+  if(!r.rows.length) msg+="No joined referrals yet.";
+  else r.rows.forEach((x,i)=>{msg+=(i+1)+". "+(x.username?"@"+x.username:x.first_name)+" — Joined\\n";});
+  msg+="\\nInvited by: "+(parent?(parent.username?"@"+parent.username:parent.first_name):"Nobody");
+  return ctx.reply(msg,mainMenu);
+});
+bot.hears("💳 Wallet", async ctx => {
+  if (!(await ensureVerified(ctx))) return;
+  const u=await userRow(uid(ctx));
+  if(u.wallet) return ctx.reply("💳 YOUR WALLET\\n\\nCurrent wallet:\\n"+u.wallet,mainMenu);
+  await stateSet(uid(ctx),"wallet");
+  return ctx.reply("Enter your wallet/payment details.",mainMenu);
+});
+bot.hears("💸 Withdraw", async ctx => startWithdrawal(ctx));
+bot.hears("🎯 Tasks", async ctx => {
+  if (!(await ensureVerified(ctx))) return;
+  const t=await db.query("SELECT * FROM tasks WHERE active=TRUE ORDER BY id");
+  const done=await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE",[uid(ctx)]);
+  const rows=t.rows.map(x=>[Markup.button.callback(x.title,"task:"+x.id)]);
+  rows.push([Markup.button.callback("⬅️ Main menu","main_menu")]);
+  return ctx.reply("🎯 DO TASKS, EARN MORE\\n\\nCompleted tasks: "+done.rows[0].count+"/"+t.rows.length+
+    (t.rows.length?"\\n\\nSelect a task below:":"\\n\\nThere are currently no available tasks."),Markup.inlineKeyboard(rows));
+});
+bot.hears("📈 Statistics", async ctx => {
+  if (!(await ensureVerified(ctx))) return;
+  const u=await db.query("SELECT COUNT(*) AS n FROM users");
+  const w=await db.query("SELECT COALESCE(SUM(payout_amount),0) AS paid,COUNT(*) FILTER(WHERE status='paid') AS count FROM withdrawals WHERE status='paid'");
+  return ctx.reply("📈 CHRISTMAS STAR STATISTICS\\n\\n👥 Total users: "+u.rows[0].n+"\\n💸 Total withdrawn: ₦"+money(w.rows[0].paid)+"\\n✅ Total paid: "+w.rows[0].count+"\\n\\nCreated by Elior",mainMenu);
+});
+bot.hears("📩 Support", async ctx => {
+  if (!(await ensureVerified(ctx))) return;
+  await stateSet(uid(ctx),"support");
+  return ctx.reply("📩 Send your support message now.",mainMenu);
+});
+
 bot.on("message", async ctx => {
   try {
     const id = uid(ctx);
@@ -811,7 +859,7 @@ bot.on("message", async ctx => {
       const text=ctx.message.text||ctx.message.caption||"[Non-text support message]";
       const r=await db.query("INSERT INTO support_messages(user_id,message) VALUES($1,$2) RETURNING id",[id,text]);
       await stateClear(id);
-      await ctx.reply("📩 Your support message has been received and added to the support queue.");
+      await ctx.reply("✅ Message sent successfully.");
       return;
     }
     if (s.state === "wallet" || s.state === "withdraw_wallet_after_amount") {
@@ -840,7 +888,7 @@ bot.on("message", async ctx => {
         RETURNING id`, [id, taskId, fileId]);
       if (!r.rows.length) return ctx.reply("You already submitted this task or it is awaiting review.");
       await stateClear(id);
-      await ctx.reply("✅ Screenshot submitted successfully. It has been added to the admin review queue.");
+      await ctx.reply("✅ Screenshot submitted successfully.", mainMenu);
       // Screenshot submissions remain in the persistent sequential review queue.
       return;
     }
