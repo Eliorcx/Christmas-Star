@@ -289,6 +289,7 @@ async function adminPanel(ctx, edit = false) {
     ["Remove normal channel", "Set minimum withdrawal"],
     ["Set maximum withdrawal", "Set fee"],
     ["Set payment channel", "Set referral reward"],
+    ["Turn off withdrawals", "Turn on withdrawals"],
     ["Start bot", "Stop bot"],
     ["Add admin", "Manage admins"],
     ["Review task submissions", "Review withdrawal requests"],
@@ -543,6 +544,10 @@ bot.action("withdraw_cancel", async ctx => {
 });
 bot.action("withdraw_confirm", async ctx => {
   await ctx.answerCbQuery();
+  if ((await setting("withdrawals_enabled", "true")) !== "true") {
+    await stateClear(uid(ctx));
+    return ctx.reply("⏸ Withdrawals have been closed by the administrator. Your request was not submitted.", back());
+  }
   const s = await stateGet(uid(ctx));
   if (!s || s.state !== "withdraw_confirm") return ctx.reply("No pending withdrawal confirmation was found.");
   const { amount, fee, payout } = s.data;
@@ -596,6 +601,8 @@ bot.action(/^adm:/, async ctx => {
     set_fee: ["set_fee", "Enter the withdrawal fee percentage. Example: 5 means 5%."],
     set_payment_channel: ["set_payment_channel", "Send the payment channel @username or channel link. The bot must be an administrator there."],
     set_referral_reward: ["set_referral", "Enter the referral reward amount in naira."],
+    turn_off_withdrawals: ["toggle_withdrawals", "false"],
+    turn_on_withdrawals: ["toggle_withdrawals", "true"],
     add_admin: ["add_admin", "Send the Telegram numeric user ID to add as an admin."],
     review_task_submissions: ["task_queue", "Open pending task screenshot reviews."],
     review_withdrawal_requests: ["withdraw_queue", "Open pending withdrawal requests."],
@@ -617,6 +624,12 @@ bot.action(/^adm:/, async ctx => {
   if (state === "toggle_bot") {
     await setSetting("bot_enabled", prompt);
     return ctx.reply(prompt === "true" ? "✅ Bot started." : "⏸ Bot stopped for users.");
+  }
+  if (state === "toggle_withdrawals") {
+    await setSetting("withdrawals_enabled", prompt);
+    return ctx.reply(prompt === "true"
+      ? "✅ Withdrawals are now OPEN. Users can submit withdrawal requests."
+      : "⏸ Withdrawals are now CLOSED. Existing pending requests remain in the review queue.");
   }
   if (state === "menu") return showMenu(ctx);
   if (state === "statistics") return adminStatsPage(ctx,"all");
