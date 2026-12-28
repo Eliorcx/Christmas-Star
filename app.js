@@ -440,27 +440,19 @@ bot.action("main_menu", async ctx => {
   await showMenu(ctx);
 });
 
-bot.hears("📊 Dashboard",async ctx=>{if(!(await ensureVerified(ctx)))return;const u=await userRow(uid(ctx)),r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);return ctx.reply("📊 YOUR DASHBOARD\n\nBalance: ₦"+money(u.balance)+"\nJoined referrals: "+r.rows[0].count+"\nWallet: "+(u.wallet||"Wallet not set"),back());});
-bot.hears("👥 Invite",async ctx=>{if(!(await ensureVerified(ctx)))return;const me=await bot.telegram.getMe(),u=await userRow(uid(ctx)),parent=u.referred_by?await userRow(u.referred_by):null,r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);return ctx.reply("👥 INVITE\n\nInvited by: "+(parent?(parent.username?"@"+parent.username:parent.first_name):"Nobody")+"\nJoined referrals: "+r.rows[0].count+"\n\nYour invite link:\nhttps://t.me/"+me.username+"?start="+uid(ctx),back());});
-bot.hears("💳 Wallet",async ctx=>{if(!(await ensureVerified(ctx)))return;const u=await userRow(uid(ctx));if(u.wallet)return ctx.reply("💳 YOUR WALLET\n\n"+u.wallet,Markup.inlineKeyboard([[Markup.button.callback("✏️ Change","wallet_change")]]));await stateSet(uid(ctx),"wallet");return ctx.reply("Enter your wallet/payment details.",back());});
-bot.hears("💸 Withdraw",async ctx=>startWithdrawal(ctx));
-bot.hears("🎯 Tasks",async ctx=>{if(!(await ensureVerified(ctx)))return;const t=await db.query("SELECT id,title FROM tasks WHERE active=TRUE ORDER BY id"),rows=t.rows.map(x=>[Markup.button.callback(x.title,"task:"+x.id)]);rows.push([Markup.button.callback("⬅️ Back","main_menu")]);return ctx.reply("🎯 DO TASKS\n\nSelect a task:",Markup.inlineKeyboard(rows));});
-bot.hears("📈 Statistics",async ctx=>{if(!(await ensureVerified(ctx)))return;const u=await db.query("SELECT COUNT(*) AS n FROM users"),w=await db.query("SELECT COALESCE(SUM(payout_amount),0) AS paid,COUNT(*) FILTER(WHERE status='paid') AS count FROM withdrawals WHERE status='paid'");return ctx.reply("📈 CHRISTMAS STAR STATISTICS\n\nTotal users: "+u.rows[0].n+"\nTotal withdrawn: ₦"+money(w.rows[0].paid)+"\nTotal paid: "+w.rows[0].count+"\n\nCreated by Elior",back());});
-bot.hears("📩 Support",async ctx=>{if(!(await ensureVerified(ctx)))return;await stateSet(uid(ctx),"support");return ctx.reply("📩 Send your support message now.",back());});
+
 
 
 bot.action("dashboard", async ctx => {
   await ctx.answerCbQuery();
   if (!(await ensureVerified(ctx))) return;
   const u = await userRow(uid(ctx));
-  const count = await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1", [uid(ctx)]);
+  const count = await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE", [uid(ctx)]);
   await ctx.reply(
     "📊 YOUR DASHBOARD\n\n" +
-    "👤 Account: " + (u.username ? "@" + u.username : u.first_name) + "\n" +
-    "⭐ Total balance: ₦" + money(u.balance) + "\n" +
-    "👥 Total invites: " + count.rows[0].count + "\n" +
-    "💳 Wallet: " + (u.wallet || "Wallet not set") + "\n\n" +
-    "Refer more, earn more, withdraw more!",
+    "Current balance:\n₦" + money(u.balance) + "\n\n" +
+    "Total invites: " + count.rows[0].count + "\n" +
+    "Wallet: " + (u.wallet || "Wallet not set"),
     back()
   );
 });
@@ -513,13 +505,15 @@ bot.action("referral", async ctx => {
   if (!(await ensureVerified(ctx))) return;
   const u = await userRow(uid(ctx));
   const parent = u?.referred_by ? await userRow(u.referred_by) : null;
-  const r = await db.query("SELECT username,first_name,verified FROM users WHERE referred_by=$1 AND verified=TRUE ORDER BY created_at DESC", [uid(ctx)]);
+  const r = await db.query("SELECT username,first_name FROM users WHERE referred_by=$1 AND verified=TRUE ORDER BY created_at DESC", [uid(ctx)]);
   const me = await bot.telegram.getMe();
-  const link = "https://t.me/" + me.username + "?start=" + uid(ctx);
-  await ctx.reply("👥 INVITE MORE, EARN MORE, WITHDRAW MORE\n\nInvited by: " + (parent ? (parent.username ? "@"+parent.username : parent.first_name) : "Nobody") +
-    "\nJoined referrals: " + r.rows.length +
-    "\n\nYour invite link:\n" + link,
-    Markup.inlineKeyboard([[Markup.button.callback("📊 Invite Statistics", "referral_stats")], [Markup.button.callback("⬅️ Back", "main_menu")]]));
+  let msg = "👥 INVITE MORE, EARN MORE, WITHDRAW MORE\n\nTotal invites: " + r.rows.length +
+    "\n\nYour invite link:\nhttps://t.me/" + me.username + "?start=" + uid(ctx) +
+    "\n\n📊 YOUR REFERRALS\n\n";
+  if (!r.rows.length) msg += "No joined referrals yet.\n";
+  else r.rows.forEach((x,i) => { msg += (i+1) + ". " + (x.username ? "@"+x.username : x.first_name) + " — Joined\n"; });
+  msg += "\nInvited by: " + (parent ? (parent.username ? "@"+parent.username : parent.first_name) : "Nobody");
+  await ctx.reply(msg, back());
 });
 bot.action("referral_stats", async ctx => {
   await ctx.answerCbQuery();
@@ -808,7 +802,7 @@ bot.on("message", async ctx => {
       const text=ctx.message.text||ctx.message.caption||"[Non-text support message]";
       const r=await db.query("INSERT INTO support_messages(user_id,message) VALUES($1,$2) RETURNING id",[id,text]);
       await stateClear(id);
-      await ctx.reply("📩 Your support message has been sent. We will get back to you.");
+      await ctx.reply("📩 Your support message has been received and added to the support queue.");
       return;
     }
     if (s.state === "wallet" || s.state === "withdraw_wallet_after_amount") {
