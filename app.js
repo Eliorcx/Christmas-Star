@@ -1545,19 +1545,30 @@ bot.on("chat_member", async ctx => {
 });
 
 bot.catch((err, ctx) => console.error("Bot error on update", ctx.update?.update_id, err));
+async function acquireStartupLock() {
+  while (!shuttingDown) {
+    startupLockClient = await db.connect();
+    const lockResult = await startupLockClient.query(
+      "SELECT pg_try_advisory_lock($1) AS locked",
+      [STARTUP_LOCK_ID]
+    );
+    if (lockResult.rows[0]?.locked) {
+      console.log("Telegram polling startup lock acquired.");
+      return true;
+    }
+    await releaseStartupLock();
+    console.log("Another instance is still polling. Waiting 5 seconds before retrying the Telegram startup lock.");
+    await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+  return false;
+}
 async function start() {
   await init();
 
-  startupLockClient = await db.connect();
-  const lockResult = await startupLockClient.query(
-    "SELECT pg_try_advisory_lock($1) AS locked",
-    [STARTUP_LOCK_ID]
-  );
-  if (!lockResult.rows[0]?.locked) {
-    await releaseStartupLock();
-    throw new Error("Another Christmas-Star instance already holds the Telegram polling lock. This instance will not start polling.");
-  }
-  console.log("Telegram polling startup lock acquired.");
+  // During zero-downtime deployment the old container keeps the lock until
+  // EthioDeploy replaces it. Stay healthy and retry instead of exiting.
+  const lockAcquired = await acquireStartupLock();
+  if (!lockAcquired || shuttingDown) return;
 
   await bot.launch({allowedUpdates:["message","edited_message","channel_post","edited_channel_post","callback_query","my_chat_member","chat_member"]});
   botLaunched = true;
