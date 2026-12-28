@@ -402,6 +402,8 @@ bot.action("verify_join", async ctx => {
         return ctx.reply("I couldn't verify " + c.channel_name + ". Please contact support.");
       }
     }
+    const previousUser=await userRow(uid(ctx));
+    if(previousUser?.verified) return showMenu(ctx);
     await db.query("UPDATE users SET verified=TRUE WHERE user_id=$1", [uid(ctx)]);
     const u=await userRow(uid(ctx));
     if(u?.referred_by) {
