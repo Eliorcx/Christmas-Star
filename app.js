@@ -242,12 +242,16 @@ function channelButtonUrl(value) {
   return target&&target.startsWith("@")?"https://t.me/"+target.slice(1):null;
 }
 async function getRequiredChannels(userId) {
-  const [channels,payment]=await Promise.all([
+  const [channels,payment,autoTasks]=await Promise.all([
     db.query("SELECT channel_name,channel_link,channel_type FROM channels WHERE channel_type IN ('join','normal') ORDER BY id"),
-    setting("payment_channel","")
+    setting("payment_channel",""),
+    db.query("SELECT link FROM tasks WHERE active=TRUE AND verification_type='membership'")
   ]);
-  const all=channels.rows.map(x=>({name:x.channel_name,link:x.channel_link,type:x.channel_type}));
-  if(payment&&!all.some(x=>channelTarget(x.link)===channelTarget(payment))) all.push({name:"Payment Channel",link:payment,type:"payment"});
+  const autoTaskTargets=new Set(autoTasks.rows.map(x=>channelTarget(x.link)).filter(Boolean));
+  const all=channels.rows
+    .filter(x=>!autoTaskTargets.has(channelTarget(x.channel_link)))
+    .map(x=>({name:x.channel_name,link:x.channel_link,type:x.channel_type}));
+  if(payment&&!autoTaskTargets.has(channelTarget(payment))&&!all.some(x=>channelTarget(x.link)===channelTarget(payment))) all.push({name:"Payment Channel",link:payment,type:"payment"});
   const seen=new Set();
   return all.filter(x=>{const target=channelTarget(x.link)||String(x.link||"").trim();if(!target||seen.has(target))return false;seen.add(target);return true;});
 }
@@ -451,12 +455,16 @@ async function adminStatsPage(ctx,type="all") {
     return ctx.reply(msg,back("admstats:all"));
   }
   if(type==="channels") {
-    const [chans,payment]=await Promise.all([
+    const [chans,payment,autoTasks]=await Promise.all([
       db.query("SELECT channel_name,channel_link,channel_type FROM channels WHERE channel_type IN ('join','normal') ORDER BY id"),
-      setting("payment_channel","")
+      setting("payment_channel",""),
+      db.query("SELECT link FROM tasks WHERE active=TRUE AND verification_type='membership'")
     ]);
-    const entries=chans.rows.map(x=>({name:x.channel_name,link:x.channel_link}));
-    if(payment&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment});
+    const autoTaskTargets=new Set(autoTasks.rows.map(x=>channelTarget(x.link)).filter(Boolean));
+    const entries=chans.rows
+      .filter(x=>!autoTaskTargets.has(channelTarget(x.channel_link)))
+      .map(x=>({name:x.channel_name,link:x.channel_link}));
+    if(payment&&!autoTaskTargets.has(channelTarget(payment))&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment});
     const seen=new Set();
     const unique=entries.filter(x=>{const key=channelTarget(x.link)||String(x.link||"").trim();if(!key||seen.has(key))return false;seen.add(key);return true;});
     let msg="📊 CHANNEL STATISTICS\\n\\n";
