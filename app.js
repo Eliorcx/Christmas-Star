@@ -403,39 +403,30 @@ async function adminStatsPage(ctx,type="all") {
     if(payment&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment});
     const seen=new Set();
     const unique=entries.filter(x=>{const key=channelTarget(x.link)||String(x.link||"").trim();if(!key||seen.has(key))return false;seen.add(key);return true;});
-    let msg="📢 CHANNEL STATISTICS\\n\\n";
+    let msg="📊 CHANNEL STATISTICS\\n\\n";
     if(!unique.length) msg+="No channels configured.";
     for(const ch of unique) {
       const target=channelTarget(ch.link);
-      msg+=ch.name+"\\n";
       try {
         const chat=await bot.telegram.getChat(target);
-        const tracked=await db.query(`
-          SELECT user_id,username,first_name,last_name,event_at
+        const count=await db.query(`
+          SELECT COUNT(*)::int AS total
           FROM (
-            SELECT DISTINCT ON (user_id)
-              user_id,username,first_name,last_name,event_type,event_at,id
+            SELECT DISTINCT ON (user_id) user_id,event_type
             FROM channel_membership_events
             WHERE chat_id=$1
             ORDER BY user_id,event_at DESC,id DESC
           ) latest
           WHERE event_type='joined'
-          ORDER BY event_at DESC
-          LIMIT 50
         `,[String(chat.id)]);
-        if(!tracked.rows.length) {
-          msg+="No new members yet.\\n\\n";
-        } else {
-          for(const person of tracked.rows) {
-            const display=person.username
-              ? "@"+person.username
-              : [person.first_name,person.last_name].filter(Boolean).join(" ") || "Telegram user";
-            msg+="• "+display+"\\n";
-          }
-          msg+="\\n";
-        }
+        const username=chat.username ? "@"+chat.username : "Not available";
+        msg+=ch.name+"\\n";
+        msg+="Username: "+username+"\\n";
+        msg+="Total Users: "+count.rows[0].total+"\\n\\n";
       } catch(e) {
-        msg+="Could not read channel join records.\\n\\n";
+        msg+=ch.name+"\\n";
+        msg+="Username: Not available\\n";
+        msg+="Total Users: 0\\n\\n";
       }
     }
     return ctx.reply(msg,back("admstats:all"));
