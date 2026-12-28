@@ -390,7 +390,7 @@ bot.action("verify_join", async ctx => {
   try {
     const joins = await db.query("SELECT * FROM channels WHERE channel_type='join'");
     for (const c of joins.rows) {
-      const chat = channelUsername(c.channel_link);
+      const chat = channelTarget(c.channel_link);
       if (!chat) return ctx.reply("The admin has configured an invalid channel link. Please contact support.");
       try {
         const m = await ctx.telegram.getChatMember(chat, ctx.from.id);
@@ -403,25 +403,29 @@ bot.action("verify_join", async ctx => {
       }
     }
     await db.query("UPDATE users SET verified=TRUE WHERE user_id=$1", [uid(ctx)]);
-    const u = await userRow(uid(ctx));
-    if (u?.referred_by && !u.referral_reward_paid) {
-      const reward = Number(await setting("referral_reward", "0"));
-      if (reward > 0) {
-        const client = await db.connect();
-        try {
-          await client.query("BEGIN");
-          const fresh = await client.query("SELECT referred_by,referral_reward_paid FROM users WHERE user_id=$1 FOR UPDATE", [uid(ctx)]);
-          if (fresh.rows[0]?.referred_by && !fresh.rows[0].referral_reward_paid) {
-            await client.query("UPDATE users SET balance=balance+$1,referral_reward_paid=TRUE WHERE user_id=$2", [reward, fresh.rows[0].referred_by]);
-            await client.query("UPDATE users SET referral_reward_paid=TRUE WHERE user_id=$1", [uid(ctx)]);
+    const u=await userRow(uid(ctx));
+    if(u?.referred_by) {
+      const reward=Number(await setting("referral_reward","0"));
+      let credited=false;
+      const client=await db.connect();
+      try {
+        await client.query("BEGIN");
+        const fresh=await client.query("SELECT referred_by,referral_reward_paid FROM users WHERE user_id=$1 FOR UPDATE",[uid(ctx)]);
+        if(fresh.rows[0]?.referred_by&&!fresh.rows[0].referral_reward_paid) {
+          if(reward>0) {
+            await client.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2",[reward,fresh.rows[0].referred_by]);
+            credited=true;
           }
-          await client.query("COMMIT");
-        } catch (e) { await client.query("ROLLBACK"); throw e; }
-        finally { client.release(); }
-        await bot.telegram.sendMessage(String(u.referred_by), "🎉 A new user joined through your referral link. Referral reward: ₦" + money(reward));
-      } else {
-        await db.query("UPDATE users SET referral_reward_paid=TRUE WHERE user_id=$1", [uid(ctx)]);
-      }
+          await client.query("UPDATE users SET referral_reward_paid=TRUE WHERE user_id=$1",[uid(ctx)]);
+        }
+        await client.query("COMMIT");
+      } catch(e) { await client.query("ROLLBACK"); throw e; }
+      finally { client.release(); }
+      const label=u.username?"@"+u.username:(u.first_name||"New user");
+      let notice="🎉 NEW REFERRAL\n\nUser: "+label+"\nUser ID: "+uid(ctx)+"\nStatus: Joined";
+      if(credited) notice+="\nReferral reward: ₦"+money(reward);
+      try { await bot.telegram.sendMessage(String(u.referred_by),notice); }
+      catch(e) { console.error("Referral notification failed:",e.message); }
     }
     await showMenu(ctx);
   } catch (e) {
@@ -508,20 +512,22 @@ bot.action("referral", async ctx => {
   await ctx.answerCbQuery();
   if (!(await ensureVerified(ctx))) return;
   const u = await userRow(uid(ctx));
-  const r = await db.query("SELECT username,first_name,verified FROM users WHERE referred_by=$1 ORDER BY created_at DESC", [uid(ctx)]);
+  const parent = u?.referred_by ? await userRow(u.referred_by) : null;
+  const r = await db.query("SELECT username,first_name,verified FROM users WHERE referred_by=$1 AND verified=TRUE ORDER BY created_at DESC", [uid(ctx)]);
   const me = await bot.telegram.getMe();
   const link = "https://t.me/" + me.username + "?start=" + uid(ctx);
-  await ctx.reply("👥 INVITE MORE, EARN MORE, WITHDRAW MORE\n\nTotal invites: " + r.rows.length +
+  await ctx.reply("👥 INVITE MORE, EARN MORE, WITHDRAW MORE\n\nInvited by: " + (parent ? (parent.username ? "@"+parent.username : parent.first_name) : "Nobody") +
+    "\nJoined referrals: " + r.rows.length +
     "\n\nYour invite link:\n" + link,
     Markup.inlineKeyboard([[Markup.button.callback("📊 Invite Statistics", "referral_stats")], [Markup.button.callback("⬅️ Back", "main_menu")]]));
 });
 bot.action("referral_stats", async ctx => {
   await ctx.answerCbQuery();
   if (!(await ensureVerified(ctx))) return;
-  const r = await db.query("SELECT username,first_name,verified FROM users WHERE referred_by=$1 ORDER BY created_at DESC", [uid(ctx)]);
-  let msg = "📊 YOUR REFERRALS\n\n";
-  if (!r.rows.length) msg += "You haven't invited anyone yet.";
-  else r.rows.forEach((u, i) => { msg += (i + 1) + ". " + (u.username ? "@" + u.username : u.first_name) + " — " + (u.verified ? "Joined" : "Not verified") + "\n"; });
+  const r = await db.query("SELECT username,first_name FROM users WHERE referred_by=$1 AND verified=TRUE ORDER BY created_at DESC", [uid(ctx)]);
+  let msg = "📊 YOUR JOINED REFERRALS\n\n";
+  if (!r.rows.length) msg += "No referrals have completed compulsory channel joining yet.";
+  else r.rows.forEach((u, i) => { msg += (i + 1) + ". " + (u.username ? "@" + u.username : u.first_name) + " — Joined\n"; });
   await ctx.reply(msg, back("referral"));
 });
 
@@ -907,9 +913,12 @@ bot.on("message", async ctx => {
       let target;
       try { target=await verifyBotChannelAdmin(text,true); }
       catch(e) { return ctx.reply("❌ Payment channel check failed: "+e.message+"\\nAdd the bot as an administrator with posting permission, then send it again."); }
+      const old=await setting("payment_channel","");
+      if(old) await db.query("DELETE FROM channels WHERE channel_type='join' AND channel_name='Payment Channel'");
       await setSetting("payment_channel",target);
+      await db.query("INSERT INTO channels(channel_name,channel_link,channel_type) VALUES('Payment Channel',$1,'join')",[text]);
       await stateClear(id);
-      return ctx.reply("✅ Payment channel saved. Bot admin and posting permissions verified.");
+      return ctx.reply("✅ Payment Channel saved as a compulsory join channel. Bot administrator and posting permissions verified.");
     }
     if (s.state === "add_admin") {
       if (!/^\d+$/.test(text || "")) return ctx.reply("Send a numeric Telegram user ID.");
