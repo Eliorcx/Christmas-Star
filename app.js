@@ -365,16 +365,19 @@ bot.start(async ctx => {
     const normal = await db.query("SELECT * FROM channels WHERE channel_type='normal' ORDER BY id");
     let message = "🎄 Welcome to Christmas Star!\n\nKindly join the following channels to access your main menu.\n\n";
     const buttons = [];
+    const addChannelButton = button => {
+      const lastRow = buttons[buttons.length - 1];
+      if (!lastRow || lastRow.length >= 2) buttons.push([button]);
+      else lastRow.push(button);
+    };
     for (const c of joins.rows) {
-      message += "📢 " + c.channel_name + "\n";
-      buttons.push([Markup.button.url(c.channel_name, c.channel_link)]);
+      addChannelButton(Markup.button.url(c.channel_name, c.channel_link));
     }
     if (!joins.rows.length) message += "Currently there are no channels listed below.\n";
     if (normal.rows.length) {
       message += "\n📌 Other channels:\n";
       for (const c of normal.rows) {
-        message += "• " + c.channel_name + "\n";
-        buttons.push([Markup.button.url(c.channel_name, c.channel_link)]);
+        addChannelButton(Markup.button.url(c.channel_name, c.channel_link));
       }
     }
     buttons.push([Markup.button.callback("✅ I have joined", "verify_join")]);
