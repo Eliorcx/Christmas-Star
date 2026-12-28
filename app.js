@@ -241,19 +241,37 @@ function channelButtonUrl(value) {
   const target=channelTarget(raw);
   return target&&target.startsWith("@")?"https://t.me/"+target.slice(1):null;
 }
+async function canonicalChannelId(value) {
+  const target=channelTarget(value);
+  if(!target)return null;
+  try{return String((await bot.telegram.getChat(target)).id);}
+  catch{return target;}
+}
 async function getRequiredChannels(userId) {
   const [channels,payment,autoTasks]=await Promise.all([
     db.query("SELECT channel_name,channel_link,channel_type FROM channels WHERE channel_type IN ('join','normal') ORDER BY id"),
     setting("payment_channel",""),
-    db.query("SELECT link FROM tasks WHERE active=TRUE AND verification_type='membership'")
+    db.query("SELECT link FROM tasks WHERE verification_type='membership'")
   ]);
-  const autoTaskTargets=new Set(autoTasks.rows.map(x=>channelTarget(x.link)).filter(Boolean));
-  const all=channels.rows
-    .filter(x=>!autoTaskTargets.has(channelTarget(x.channel_link)))
-    .map(x=>({name:x.channel_name,link:x.channel_link,type:x.channel_type}));
-  if(payment&&!autoTaskTargets.has(channelTarget(payment))&&!all.some(x=>channelTarget(x.link)===channelTarget(payment))) all.push({name:"Payment Channel",link:payment,type:"payment"});
-  const seen=new Set();
-  return all.filter(x=>{const target=channelTarget(x.link)||String(x.link||"").trim();if(!target||seen.has(target))return false;seen.add(target);return true;});
+  const autoTaskTargets=new Set((await Promise.all(autoTasks.rows.map(x=>canonicalChannelId(x.link)))).filter(Boolean));
+  const all=[];
+  for(const x of channels.rows){
+    const canonical=await canonicalChannelId(x.channel_link);
+    if(canonical&&autoTaskTargets.has(canonical))continue;
+    all.push({name:x.channel_name,link:x.channel_link,type:x.channel_type});
+  }
+  if(payment){
+    const paymentId=await canonicalChannelId(payment);
+    if(paymentId&&!autoTaskTargets.has(paymentId)&&!all.some(x=>channelTarget(x.link)===channelTarget(payment)))all.push({name:"Payment Channel",link:payment,type:"payment"});
+  }
+  const seen=new Set(),unique=[];
+  for(const x of all){
+    const target=await canonicalChannelId(x.link);
+    const key=target||String(x.link||"").trim();
+    if(!key||seen.has(key))continue;
+    seen.add(key);unique.push(x);
+  }
+  return unique;
 }
 async function missingRequiredChannels(userId) {
   const required=await getRequiredChannels(userId),missing=[];
@@ -308,6 +326,7 @@ async function syncReferralRewardStatus(referredUserId) {
   }
 }
 async function showMembershipPrompt(ctx,missing){
+  if(!ctx.from||ctx.chat?.type!=="private")return;
   const items=missing||[];
   let message=items.length?"⚠️ You have left one or more required channels.\n\nKindly join back to continue:":"Please join the required channels, then tap I have joined to continue.";
   const buttons=[];
@@ -458,13 +477,19 @@ async function adminStatsPage(ctx,type="all") {
     const [chans,payment,autoTasks]=await Promise.all([
       db.query("SELECT channel_name,channel_link,channel_type FROM channels WHERE channel_type IN ('join','normal') ORDER BY id"),
       setting("payment_channel",""),
-      db.query("SELECT link FROM tasks WHERE active=TRUE AND verification_type='membership'")
+      db.query("SELECT link FROM tasks WHERE verification_type='membership'")
     ]);
-    const autoTaskTargets=new Set(autoTasks.rows.map(x=>channelTarget(x.link)).filter(Boolean));
-    const entries=chans.rows
-      .filter(x=>!autoTaskTargets.has(channelTarget(x.channel_link)))
-      .map(x=>({name:x.channel_name,link:x.channel_link}));
-    if(payment&&!autoTaskTargets.has(channelTarget(payment))&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment))) entries.push({name:"Payment Channel",link:payment});
+    const autoTaskTargets=new Set((await Promise.all(autoTasks.rows.map(x=>canonicalChannelId(x.link)))).filter(Boolean));
+    const entries=[];
+    for(const x of chans.rows){
+      const canonical=await canonicalChannelId(x.channel_link);
+      if(canonical&&autoTaskTargets.has(canonical))continue;
+      entries.push({name:x.channel_name,link:x.channel_link});
+    }
+    if(payment){
+      const paymentId=await canonicalChannelId(payment);
+      if(paymentId&&!autoTaskTargets.has(paymentId)&&!entries.some(x=>channelTarget(x.link)===channelTarget(payment)))entries.push({name:"Payment Channel",link:payment});
+    }
     const seen=new Set();
     const unique=entries.filter(x=>{const key=channelTarget(x.link)||String(x.link||"").trim();if(!key||seen.has(key))return false;seen.add(key);return true;});
     let msg="📊 CHANNEL STATISTICS\\n\\n";
@@ -576,6 +601,9 @@ async function adminPanel(ctx, edit = false) {
 
 bot.use(async (ctx, next) => {
   try {
+    // User-facing bot interactions are private only. Channel membership updates
+    // still pass through so statistics and referral tracking continue to work.
+    if(ctx.chat&&ctx.chat.type!=="private"&&!ctx.update?.chat_member)return;
     if ((await setting("bot_enabled", "true")) !== "true" && !(await isAdmin(ctx))) {
       if (ctx.callbackQuery) await ctx.answerCbQuery("The bot is temporarily stopped.", { show_alert: true });
       else if (ctx.message) await ctx.reply("⏸ Christmas-Star is temporarily unavailable. Please try again later.");
