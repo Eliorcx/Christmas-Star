@@ -465,7 +465,7 @@ bot.action("wallet", async ctx => {
   const u = await userRow(uid(ctx));
   if (u.wallet) {
     await ctx.reply("💳 YOUR WALLET\n\nCurrent wallet:\n" + u.wallet,
-      Markup.inlineKeyboard([[Markup.button.callback("✏️ Change", "wallet_change")], [Markup.button.callback("⬅️ Back", "main_menu")]]));
+      Markup.inlineKeyboard([[Markup.button.callback("✏️ Change Wallet", "wallet_change")], [Markup.button.callback("⬅️ Back", "main_menu")]]));
   } else {
     await stateSet(uid(ctx), "wallet");
     await ctx.reply("Kindly enter your wallet/payment link.", back());
@@ -811,8 +811,13 @@ async function clearAbandonedWithdrawalPrompt(ctx) {
 bot.hears("📊 Dashboard", async ctx => {
   await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
-  const u=await userRow(uid(ctx)),r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);
-  return ctx.reply("📊 YOUR DASHBOARD\n\nCurrent balance:\n₦"+money(u.balance)+"\n\nTotal invites: "+r.rows[0].count+"\nWallet: "+(u.wallet||"Wallet not set"),mainMenu);
+  const u=await userRow(uid(ctx));
+  const r=await db.query("SELECT COUNT(*) FROM users WHERE referred_by=$1 AND verified=TRUE",[uid(ctx)]);
+  const msg="📊 YOUR DASHBOARD\n\n💰 Total balance: ₦"+money(u.balance)+
+    "\n👥 Total invites: "+r.rows[0].count+
+    "\n💳 Wallet: "+(u.wallet||"Wallet not set")+
+    "\n\n👥 Refer more, earn more, withdraw more!";
+  return ctx.reply(msg,mainMenu);
 });
 bot.hears("👥 Invite", async ctx => {
   await clearAbandonedWithdrawalPrompt(ctx);
@@ -824,15 +829,16 @@ bot.hears("👥 Invite", async ctx => {
   if(!r.rows.length) msg+="No joined referrals yet.";
   else r.rows.forEach((x,i)=>{msg+=(i+1)+". "+(x.username?"@"+x.username:x.first_name)+" — Joined\n";});
   msg+="\nInvited by: "+(parent?(parent.username?"@"+parent.username:parent.first_name):"Nobody");
-  return ctx.reply(msg,mainMenu);
+  return ctx.reply(msg,Markup.inlineKeyboard([[Markup.button.callback("📊 Referral Statistics","referral_stats")]]));
 });
 bot.hears("💳 Wallet", async ctx => {
   await clearAbandonedWithdrawalPrompt(ctx);
   if (!(await ensureVerified(ctx))) return;
   const u=await userRow(uid(ctx));
-  if(u.wallet) return ctx.reply("💳 YOUR WALLET\n\nCurrent wallet:\n"+u.wallet,mainMenu);
+  if(u.wallet) return ctx.reply("💳 YOUR WALLET\n\nCurrent wallet:\n"+u.wallet,
+    Markup.inlineKeyboard([[Markup.button.callback("✏️ Change Wallet","wallet_change")]]));
   await stateSet(uid(ctx),"wallet");
-  return ctx.reply("Enter your wallet/payment details.",mainMenu);
+  return ctx.reply("Your wallet is not set yet. Send your wallet/payment details here.",mainMenu);
 });
 bot.hears("💸 Withdraw", async ctx => startWithdrawal(ctx));
 bot.hears("🎯 Tasks", async ctx => {
