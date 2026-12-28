@@ -496,7 +496,7 @@ bot.action("tasks", async ctx => {
   const t = await db.query(`SELECT t.* FROM tasks t
     WHERE t.active=TRUE AND NOT EXISTS (
       SELECT 1 FROM task_submissions s
-      WHERE s.task_id=t.id AND s.user_id=$1 AND s.status IN ('pending','approved')
+      WHERE s.task_id=t.id AND s.user_id=$1 AND s.status <> 'rejected'
     ) ORDER BY t.id`, [uid(ctx)]);
   const done = await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='approved' AND t.active=TRUE", [uid(ctx)]);
   const pending = await db.query("SELECT COUNT(*) FROM task_submissions s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=$1 AND s.status='pending' AND t.active=TRUE", [uid(ctx)]);
@@ -977,9 +977,9 @@ bot.on("message", async ctx => {
       await ctx.reply("✅ Screenshot submitted successfully.", mainMenu);
       const submitter = await userRow(id);
       const submitterName = submitter.username ? "@"+submitter.username : (submitter.first_name || "Telegram user");
-      const taskCaption = "🎯 NEW TASK SCREENSHOT\\n\\nSubmission: #"+r.rows[0].id+
-        "\\nTask: "+task.rows[0].title+"\\nUser: "+submitterName+
-        "\\nUser ID: "+id+"\\nSubmitted: "+new Date().toLocaleString("en-NG");
+      const taskCaption = "🎯 NEW TASK SCREENSHOT\n\nSubmission: #"+r.rows[0].id+
+        "\nTask: "+task.rows[0].title+"\nUser: "+submitterName+
+        "\nUser ID: "+id+"\nSubmitted: "+new Date().toLocaleString("en-NG");
       await sendAdminNotification(adminId => bot.telegram.sendPhoto(adminId,fileId,{
         caption:taskCaption,
         ...Markup.inlineKeyboard([[Markup.button.callback("✅ Approve","task_review:approve:"+r.rows[0].id),Markup.button.callback("❌ Decline","task_review:reject:"+r.rows[0].id)]])
