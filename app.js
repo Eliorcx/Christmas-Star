@@ -2,6 +2,7 @@ require("dotenv").config();
 
 const { Telegraf, Markup } = require("telegraf");
 const { Pool } = require("pg");
+const http = require("http");
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -12,6 +13,20 @@ if (!BOT_TOKEN) throw new Error("BOT_TOKEN is missing.");
 if (!DATABASE_URL) throw new Error("DATABASE_URL is missing.");
 
 const bot = new Telegraf(BOT_TOKEN);
+const healthServer = http.createServer((req, res) => {
+  if (req.url === "/health" || req.url === "/") {
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Christmas-Star is running");
+    return;
+  }
+  res.writeHead(404);
+  res.end("Not found");
+});
+const PORT = Number(process.env.PORT || 3000);
+healthServer.listen(PORT, "0.0.0.0", () => {
+  console.log("Health server listening on 0.0.0.0:" + PORT);
+});
+
 const db = new Pool({
   connectionString: DATABASE_URL,
   ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : false
