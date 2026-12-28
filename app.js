@@ -59,6 +59,8 @@ async function init() {
     )`);
   await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet TEXT");
   await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid BOOLEAN NOT NULL DEFAULT FALSE");
+  await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_amount NUMERIC(20,2) NOT NULL DEFAULT 0");
+  await db.query("UPDATE users SET referral_reward_amount=COALESCE(NULLIF((SELECT setting_value FROM settings WHERE setting_key='referral_reward'),'')::numeric,0) WHERE referral_reward_paid=TRUE AND referral_reward_amount=0");
   await db.query(`
     CREATE TABLE IF NOT EXISTS settings (
       setting_key TEXT PRIMARY KEY, setting_value TEXT
@@ -245,6 +247,45 @@ async function missingRequiredChannels(userId) {
   }
   return missing;
 }
+async function syncReferralRewardStatus(referredUserId) {
+  const referred=await userRow(referredUserId);
+  if(!referred?.referred_by || !referred.verified) return;
+  const amount=Number(referred.referral_reward_amount||0);
+  if(!(amount>0)) return;
+  const missing=await missingRequiredChannels(referredUserId);
+  const shouldBePaid=missing.length===0;
+  const client=await db.connect();
+  let change=null;
+  try {
+    await client.query("BEGIN");
+    const locked=await client.query(
+      "SELECT referred_by,referral_reward_paid,referral_reward_amount,username,first_name FROM users WHERE user_id=$1 FOR UPDATE",
+      [referredUserId]
+    );
+    const row=locked.rows[0];
+    if(!row?.referred_by){await client.query("COMMIT");return;}
+    const reward=Number(row.referral_reward_amount||0);
+    if(!(reward>0) || Boolean(row.referral_reward_paid)===shouldBePaid){await client.query("COMMIT");return;}
+    if(shouldBePaid){
+      await client.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2",[reward,row.referred_by]);
+      await client.query("UPDATE users SET referral_reward_paid=TRUE WHERE user_id=$1",[referredUserId]);
+      change={type:"restored",inviter:row.referred_by,reward,name:row.username?"@"+row.username:(row.first_name||"Your referral")};
+    }else{
+      await client.query("UPDATE users SET balance=balance-$1 WHERE user_id=$2",[reward,row.referred_by]);
+      await client.query("UPDATE users SET referral_reward_paid=FALSE WHERE user_id=$1",[referredUserId]);
+      change={type:"deducted",inviter:row.referred_by,reward,name:row.username?"@"+row.username:(row.first_name||"Your referral")};
+    }
+    await client.query("COMMIT");
+  }catch(e){await client.query("ROLLBACK");throw e;}
+  finally{client.release();}
+  if(change){
+    const notice=change.type==="deducted"
+      ? "⚠️ REFERRAL REWARD DEDUCTED\n\n"+change.name+" left a required channel.\n\nDeducted: -⭐"+money(change.reward)+"\n\nAsk them to join all required channels again to restore this reward."
+      : "✅ REFERRAL REWARD RESTORED\n\n"+change.name+" joined all required channels again.\n\nAdded back: +⭐"+money(change.reward);
+    try{await bot.telegram.sendMessage(String(change.inviter),notice);}
+    catch(e){console.error("Referral balance notice failed:",e.message);}
+  }
+}
 async function showMembershipPrompt(ctx,missing){
   const items=missing||[];
   let message=items.length?"⚠️ You have left one or more required channels.\n\nKindly join back to continue:":"Please join the required channels, then tap I have joined to continue.";
@@ -309,8 +350,8 @@ async function dispatchReviewQueue(type) {
         "\nUser: "+(w.username?"@"+w.username:(w.first_name||"Telegram user"))+
         "\nUser ID: "+w.user_id+"\n\nAmount requested: ⭐"+money(w.amount)+
         "\n\nFee: ⭐"+money(w.fee)+"\n\nAmount to be paid: ⭐"+money(w.payout_amount)+
-        "\n\nWallet/payment details: "+(w.payout_channel||"Not provided")+
-        "\n\nPayout channel: "+(await setting("payment_channel","Not configured"))+
+        "\n\nWallet: "+(w.payout_channel||"Not provided")+
+        "\n\nPaid to: "+(await setting("payment_channel","Not configured"))+
         "\n\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG"),
         Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+w.id),Markup.button.callback("❌ Decline","wd_decline:"+w.id)]]))
     }
@@ -374,7 +415,7 @@ async function showNextWithdrawal(ctx) {
   const r = await db.query("SELECT w.*,u.username,u.first_name FROM withdrawals w JOIN users u ON u.user_id=w.user_id WHERE w.status='pending' ORDER BY w.created_at ASC,w.id ASC LIMIT 1");
   if (!r.rows.length) return ctx.reply("✅ The withdrawal review queue is empty.", back("admin_back"));
   const w=r.rows[0], count=await db.query("SELECT COUNT(*) FROM withdrawals WHERE status='pending'");
-  const caption="💸 WITHDRAWAL REVIEW QUEUE\n\nRequest: #"+w.id+"\n\nPending in queue: "+count.rows[0].count+"\n\nUser: "+(w.username?"@"+w.username:w.first_name)+"\n\nUser ID: "+w.user_id+"\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+"\n\nAmount to be paid: ⭐"+money(w.payout_amount)+"\n\nWallet/payment details: "+(w.payout_channel||"Not provided")+"\n\nPayout channel: "+(await setting("payment_channel","Not configured"))+"\n\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG");
+  const caption="💸 WITHDRAWAL REVIEW QUEUE\n\nRequest: #"+w.id+"\n\nPending in queue: "+count.rows[0].count+"\n\nUser: "+(w.username?"@"+w.username:w.first_name)+"\n\nUser ID: "+w.user_id+"\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+"\n\nAmount to be paid: ⭐"+money(w.payout_amount)+"\n\nWallet: "+(w.payout_channel||"Not provided")+"\n\nPaid to: "+(await setting("payment_channel","Not configured"))+"\n\nSubmitted: "+new Date(w.created_at).toLocaleString("en-NG");
   return ctx.reply(caption,Markup.inlineKeyboard([[Markup.button.callback("✅ Approve / Pay","wd_approve:"+w.id),Markup.button.callback("❌ Decline","wd_decline:"+w.id)],[Markup.button.callback("🔄 Refresh queue","withdraw_queue"),Markup.button.callback("⚙️ Admin panel","admin_back")]]));
 }
 async function showNextSupport(ctx) {
@@ -573,7 +614,7 @@ bot.action("verify_join", async ctx => {
             await client.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2",[reward,fresh.rows[0].referred_by]);
             credited=true;
           }
-          await client.query("UPDATE users SET referral_reward_paid=TRUE WHERE user_id=$1",[uid(ctx)]);
+          await client.query("UPDATE users SET referral_reward_paid=TRUE,referral_reward_amount=$1 WHERE user_id=$2",[reward,uid(ctx)]);
         }
         await client.query("COMMIT");
       } catch(e) { await client.query("ROLLBACK"); throw e; }
@@ -787,7 +828,7 @@ async function showWithdrawalConfirmation(ctx,data,wallet) {
   const feeLine=data.fee>0 ? "\nFee ("+rate+"%): ⭐"+money(data.fee) : "\nFee: ⭐0.00";
   await stateSet(uid(ctx),"withdraw_confirm",data);
   return ctx.reply("🧾 CONFIRM WITHDRAWAL\n\nAmount requested: ⭐"+money(data.amount)+feeLine+
-    "\n\nAmount to be paid: ⭐"+money(data.payout)+"\n\nWallet/payment details: "+wallet+
+    "\n\nAmount to be paid: ⭐"+money(data.payout)+"\n\nWallet: "+wallet+
     "\n\nPlease review these details carefully.\n\nConfirm this withdrawal request?",
     Markup.inlineKeyboard([[Markup.button.callback("✅ Confirm","withdraw_confirm"),Markup.button.callback("❌ Cancel","withdraw_cancel")]]));
 }
@@ -846,7 +887,7 @@ bot.action("withdraw_confirm", async ctx => {
       "\n\nUser: "+requester+"\n\nUser ID: "+item.user_id+
       "\n\nAmount requested: ⭐"+money(item.amount)+"\n\nFee: ⭐"+money(item.fee)+
       "\n\nAmount to be paid: ⭐"+money(item.payout_amount)+
-      "\n\nWallet/payment details: "+(item.payout_channel||"Not provided");
+      "\n\nWallet: "+(item.payout_channel||"Not provided");
     await dispatchReviewQueue("withdrawals");
   }
 });
@@ -1031,12 +1072,12 @@ bot.action(/^wd_refund:(\d+):(yes|no)$/, async ctx => {
   const text = "❌ WITHDRAWAL DECLINED\n\nYour withdrawal of ⭐" + money(w.amount) + " has been declined.\n\nReason: " + s.data.reason +
     (refund ? "\n\nYour funds have been refunded." : "\n\nYour funds have not been refunded.");
   await bot.telegram.sendMessage(String(w.user_id), text);
-  const payoutChannel=await setting("payment_channel","Not configured");
+  const paidTo=await setting("payment_channel","Not configured");
   await notifyPaymentChannel("❌ NEW WITHDRAWAL REQUEST DECLINED\n\nUser ID: "+w.user_id+
     "\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+
     "\n\nAmount to be paid: ⭐"+money(w.payout_amount)+
-    "\n\nWallet/payment details: "+(w.payout_channel||"Not provided")+
-    "\n\nPayout channel: "+payoutChannel+
+    "\n\nWallet: "+(w.payout_channel||"Not provided")+
+    "\n\nPaid to: "+paidTo+
     "\n\nStatus: DECLINED\n\nRefunded: "+(refund?"Yes":"No")+
     "\n\nBot: @"+(await bot.telegram.getMe()).username);
   await ctx.reply("Withdrawal declined. User and payment channel notified.");
@@ -1299,13 +1340,15 @@ bot.on("message", async ctx => {
       } else return ctx.reply("Send a payment link as text or upload a payment photo.");
       await db.query("UPDATE users SET total_withdrawals=total_withdrawals+$1 WHERE user_id=$2", [w.payout_amount,w.user_id]);
       await stateClear(id);
-      const payoutChannel=await setting("payment_channel","Not configured");
+      const paidTo=await setting("payment_channel","Not configured");
+      const paymentProof=paymentFileId?"Payment photo attached":(paymentLink||"Not provided");
       await notifyPaymentChannel("✅ NEW WITHDRAWAL PAID\n\nUser ID: "+w.user_id+
         "\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+
         "\n\nAmount paid: ⭐"+money(w.payout_amount)+
-        "\n\nWallet/payment details: "+(w.payout_channel||"Not provided")+
-        "\n\nPayout channel: "+payoutChannel+
-        "\n\nStatus: PAID\n\nBot: @"+(await bot.telegram.getMe()).username,
+        "\n\nWallet: "+(w.payout_channel||"Not provided")+
+        "\n\nPaid to: "+paidTo+
+        "\n\nStatus: PAID\n\nBot: @"+(await bot.telegram.getMe()).username+
+        "\n\nPayment link: "+paymentProof,
         {fileId:paymentFileId,link:paymentLink});
       await ctx.reply("✅ Payment recorded and user notified.");
       await dispatchReviewQueue("withdrawals");
@@ -1438,6 +1481,15 @@ bot.on("chat_member", async ctx => {
       [String(update.chat.id),update.chat.title||update.chat.username||"Telegram channel",String(person.id),person.username||null,person.first_name||null,person.last_name||null,eventType,Number(update.date)]
     );
     console.log("Channel membership event recorded:",eventType,"user",person.id,"chat",update.chat.id);
+    const required=await getRequiredChannels(person.id);
+    let isRequired=false;
+    for(const channel of required){
+      try{
+        const target=channelTarget(channel.link);
+        if(target && String((await bot.telegram.getChat(target)).id)===String(update.chat.id)){isRequired=true;break;}
+      }catch(e){console.error("Could not match referral channel:",e.message);}
+    }
+    if(isRequired) await syncReferralRewardStatus(person.id);
   } catch(e) {
     console.error("Could not record channel membership event:",e.message);
   }
