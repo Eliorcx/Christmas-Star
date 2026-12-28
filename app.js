@@ -80,6 +80,7 @@ async function init() {
   await db.query("ALTER TABLE task_submissions ADD COLUMN IF NOT EXISTS proof_file_id TEXT");
   await db.query("ALTER TABLE task_submissions ADD COLUMN IF NOT EXISTS reviewed_by BIGINT");
   await db.query("ALTER TABLE task_submissions ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ");
+  await db.query("ALTER TABLE task_submissions ADD COLUMN IF NOT EXISTS rejection_reason TEXT");
   await db.query(`
     CREATE TABLE IF NOT EXISTS withdrawals (
       id SERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(user_id),
@@ -1120,6 +1121,32 @@ bot.on("message", async ctx => {
       await ctx.reply("✅ Payment recorded and user notified.");
       return showNextWithdrawal(ctx);
     }
+    if (s.state === "task_reason") {
+      if (!text) return ctx.reply("Please enter the reason in a text message.");
+      const submissionId=Number(s.data.submissionId);
+      const client=await db.connect();
+      let sub,task;
+      try {
+        await client.query("BEGIN");
+        const r=await client.query(`SELECT s.*,t.title FROM task_submissions s
+          JOIN tasks t ON t.id=s.task_id WHERE s.id=$1 FOR UPDATE OF s`,[submissionId]);
+        if (!r.rows.length || r.rows[0].status!=="pending") throw new Error("This screenshot was already reviewed.");
+        sub=r.rows[0]; task=r.rows[0];
+        await client.query("UPDATE task_submissions SET status='rejected',rejection_reason=$1,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3",[text,id,submissionId]);
+        await client.query("COMMIT");
+      } catch(e) {
+        await client.query("ROLLBACK");
+        await stateClear(id);
+        return ctx.reply(e.message);
+      } finally { client.release(); }
+      await stateClear(id);
+      try {
+        await bot.telegram.sendMessage(String(sub.user_id),"❌ Your task screenshot was declined.\n\nTask: "+task.title+"\nReason: "+text+"\n\nPlease review the instructions and submit a new screenshot.");
+      } catch(e) { console.error("Task rejection notification failed:",e.message); }
+      try { await ctx.editMessageCaption("❌ REVIEWED — DECLINED\nSubmission #"+submissionId+"\nUser ID: "+sub.user_id+"\nReason: "+text,{reply_markup:{inline_keyboard:[]}}); } catch {}
+      await ctx.reply("❌ Task submission declined. User notified with the reason.");
+      return showNextTaskSubmission(ctx);
+    }
     if (s.state === "withdraw_reason") {
       if (!text) return ctx.reply("Enter a reason in text.");
       await stateSet(id, "withdraw_refund", { withdrawalId:s.data.withdrawalId, reason:text });
@@ -1167,6 +1194,12 @@ bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
   await ctx.answerCbQuery();
   if (!(await isAdmin(ctx))) return ctx.reply("Unauthorized.");
   const decision=ctx.match[1], id=Number(ctx.match[2]);
+  const check=await db.query("SELECT id FROM task_submissions WHERE id=$1 AND status='pending'",[id]);
+  if (!check.rows.length) return ctx.reply("This screenshot was already reviewed.");
+  if (decision==="reject") {
+    await stateSet(uid(ctx),"task_reason",{submissionId:id});
+    return ctx.reply("Enter the reason for declining task submission #"+id+".");
+  }
   const client=await db.connect();
   let sub,task,newBalance=null;
   try {
@@ -1175,13 +1208,10 @@ bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
       JOIN tasks t ON t.id=s.task_id WHERE s.id=$1 FOR UPDATE OF s`,[id]);
     if (!r.rows.length||r.rows[0].status!=="pending") throw new Error("This screenshot was already reviewed.");
     sub=r.rows[0]; task=r.rows[0];
-    await client.query("UPDATE task_submissions SET status=$1,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3",
-      [decision==="approve"?"approved":"rejected",uid(ctx),id]);
-    if (decision==="approve") {
-      const credit=await client.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2 RETURNING balance",[task.reward,sub.user_id]);
-      if (!credit.rows.length) throw new Error("User balance missing; approval rolled back.");
-      newBalance=credit.rows[0].balance;
-    }
+    await client.query("UPDATE task_submissions SET status='approved',reviewed_by=$1,reviewed_at=NOW() WHERE id=$2",[uid(ctx),id]);
+    const credit=await client.query("UPDATE users SET balance=balance+$1 WHERE user_id=$2 RETURNING balance",[task.reward,sub.user_id]);
+    if (!credit.rows.length) throw new Error("User balance missing; approval rolled back.");
+    newBalance=credit.rows[0].balance;
     await client.query("COMMIT");
   } catch(e) {
     await client.query("ROLLBACK");
@@ -1189,16 +1219,10 @@ bot.action(/^task_review:(approve|reject):(\d+)$/, async ctx => {
     return showNextTaskSubmission(ctx);
   } finally { client.release(); }
   try {
-    await bot.telegram.sendMessage(String(sub.user_id),decision==="approve"
-      ? "🎉 TASK APPROVED!\n\nTask: "+task.title+"\nReward credited: ⭐"+money(task.reward)+"\nYour updated balance: ⭐"+money(newBalance)
-      : "❌ Your task screenshot was declined.\n\nTask: "+task.title+"\nYou may review the instructions and submit a new screenshot.");
+    await bot.telegram.sendMessage(String(sub.user_id),"🎉 TASK APPROVED!\n\nTask: "+task.title+"\nReward credited: ⭐"+money(task.reward)+"\nYour updated balance: ⭐"+money(newBalance));
   } catch(e) { console.error("Task result notification failed:",e.message); }
-  try { await ctx.editMessageCaption("✅ REVIEWED — "+(decision==="approve"?"APPROVED":"DECLINED")+
-    "\nSubmission #"+id+"\nUser ID: "+sub.user_id+
-    (decision==="approve"?"\nReward credited: ⭐"+money(task.reward):""),{reply_markup:{inline_keyboard:[]}}); } catch {}
-  await ctx.reply(decision==="approve"
-    ? "✅ Approved. ⭐"+money(task.reward)+" credited. User balance: ⭐"+money(newBalance)+"."
-    : "❌ Declined. User notified.");
+  try { await ctx.editMessageCaption("✅ REVIEWED — APPROVED\nSubmission #"+id+"\nUser ID: "+sub.user_id+"\nReward credited: ⭐"+money(task.reward),{reply_markup:{inline_keyboard:[]}}); } catch {}
+  await ctx.reply("✅ Approved. ⭐"+money(task.reward)+" credited. User balance: ⭐"+money(newBalance)+".");
   return showNextTaskSubmission(ctx);
 });
 bot.action("task_queue",async ctx=>{
