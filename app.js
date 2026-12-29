@@ -310,6 +310,28 @@ async function missingRequiredChannels(userId) {
   }
   return missing;
 }
+async function getLeftAutoTask(userId) {
+  const r = await db.query(
+    `SELECT t.id,t.title,t.description,t.link
+     FROM task_submissions s JOIN tasks t ON t.id=s.task_id
+     WHERE s.user_id=$1 AND s.status='rejected'
+       AND s.rejection_reason='AUTO_VERIFY_MEMBERSHIP_LEFT'
+       AND t.active=TRUE AND t.verification_type='membership'
+     ORDER BY s.reviewed_at DESC,s.id DESC LIMIT 1`,
+    [userId]
+  );
+  return r.rows[0] || null;
+}
+async function showLeftAutoTask(ctx, task) {
+  const rows=[];
+  const joinUrl=channelButtonUrl(task.link);
+  if(joinUrl) rows.push([Markup.button.url("📢 Rejoin Channel",joinUrl)]);
+  rows.push([Markup.button.callback("✅ I have rejoined — Done","auto_task_done:"+task.id)]);
+  return ctx.reply(
+    "⚠️ TASK ACCESS REQUIRED\\n\\nYou left the channel for a task you had already completed. You must rejoin and complete this task again before using your dashboard.\\n\\n🎯 "+task.title+"\\n"+(task.description||"") ,
+    Markup.inlineKeyboard(rows)
+  );
+}
 async function revokeLeftAutoTaskRewards(userId, chatId) {
   const tasks = await db.query(
     `SELECT t.id,t.title,t.reward,s.id AS submission_id
@@ -340,7 +362,7 @@ async function revokeLeftAutoTaskRewards(userId, chatId) {
           await client.query("UPDATE users SET balance=balance-$1 WHERE user_id=$2",[item.reward,userId]);
           await client.query(
             "UPDATE task_submissions SET status='rejected',rejection_reason=$1,reviewed_at=NOW() WHERE id=$2",
-            ["Membership left; rejoin the task channel and tap Done again.",task.submission_id]
+            ["AUTO_VERIFY_MEMBERSHIP_LEFT",task.submission_id]
           );
           reversed = true;
         }
@@ -727,6 +749,8 @@ bot.action("verify_join", async ctx => {
   try {
     const missing=await missingRequiredChannels(uid(ctx));
     if(missing.length)return showMembershipPrompt(ctx,missing);
+    const leftTask=await getLeftAutoTask(uid(ctx));
+    if(leftTask) return showLeftAutoTask(ctx,leftTask);
     const previousUser=await userRow(uid(ctx));
     if(previousUser?.verified) return showMenu(ctx);
     await db.query("UPDATE users SET verified=TRUE WHERE user_id=$1", [uid(ctx)]);
