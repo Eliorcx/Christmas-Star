@@ -977,8 +977,8 @@ async function startWithdrawal(ctx) {
 bot.action("withdraw",async ctx=>{await ctx.answerCbQuery();return startWithdrawal(ctx);});
 
 async function showWithdrawalConfirmation(ctx,data,wallet) {
-  const fixedFee=Number(await setting("withdrawal_fee","0"));
-  const feeLine=data.fee>0 ? "\nWithdrawal fee: ⭐"+money(data.fee) : "\nWithdrawal fee: ⭐0.00";
+  const rate=Number(await setting("withdrawal_fee","0"));
+  const feeLine=data.fee>0 ? "\nFee ("+rate+"%): ⭐"+money(data.fee) : "\nFee: ⭐0.00";
   await stateSet(uid(ctx),"withdraw_confirm",data);
   return ctx.reply("🧾 CONFIRM WITHDRAWAL\n\nAmount requested: ⭐"+money(data.amount)+feeLine+
     "\n\nAmount to be paid: ⭐"+money(data.payout)+"\n\nWallet: "+wallet+
@@ -987,12 +987,12 @@ async function showWithdrawalConfirmation(ctx,data,wallet) {
 }
 async function createWithdrawal(ctx,amount) {
   const min=Number(await setting("minimum_withdrawal","0")),max=Number(await setting("maximum_withdrawal","0"));
-  const fixedFee=Number(await setting("withdrawal_fee","0")),u=await userRow(uid(ctx));
+  const rate=Number(await setting("withdrawal_fee","0")),u=await userRow(uid(ctx));
   if(!Number.isFinite(amount)||amount<=0) return ctx.reply("Enter a valid amount.");
   if(amount<min) return ctx.reply("❌ Minimum withdrawal is ⭐"+money(min)+".");
   if(max>0&&amount>max) return ctx.reply("❌ Maximum withdrawal is ⭐"+money(max)+".");
   if(amount>Number(u.balance)) return ctx.reply("❌ Insufficient balance. Your balance is ⭐"+money(u.balance)+".");
-  const fee=Math.round(fixedFee*100)/100,payout=amount-fee;
+  const fee=Math.round(amount*rate)/100,payout=amount-fee;
   if(payout<=0) return ctx.reply("The fee must be lower than the withdrawal amount.");
   const data={amount,fee,payout};
   if(!u.wallet) { await stateSet(uid(ctx),"withdraw_wallet_after_amount",data); return ctx.reply("💳 Enter your wallet/payment details for this withdrawal:",back()); }
@@ -1066,7 +1066,7 @@ bot.action(/^adm:(.+)$/, async ctx => {
     remove_task: ["remove_task", "Choose the task to remove."],
     set_minimum_withdrawal: ["set_min", "Enter the minimum withdrawal amount in Stars."],
     set_maximum_withdrawal: ["set_max", "Enter the maximum withdrawal amount in Stars. Enter 0 for no maximum."],
-    set_fee: ["set_fee", "Enter the fixed withdrawal fee in Stars. Example: 5 means ⭐5 will be deducted from each withdrawal."],
+    set_fee: ["set_fee", "Enter the withdrawal fee percentage. Example: 5 means 5%."],
     set_payment_channel: ["set_payment_channel", "Send the payment channel @username or channel link. The bot must be an administrator there."],
     set_referral_reward: ["set_referral", "Enter the referral reward amount in Stars."],
     turn_off_withdrawals: ["toggle_withdrawals", "false"],
@@ -1435,9 +1435,10 @@ bot.on("message", async ctx => {
       const n = Number(text);
       if (!Number.isFinite(n) || n < 0) return ctx.reply("Enter a valid non-negative number.");
       const key = {set_min:"minimum_withdrawal",set_max:"maximum_withdrawal",set_fee:"withdrawal_fee",set_referral:"referral_reward"}[s.state];
+      if (s.state === "set_fee" && n > 100) return ctx.reply("Fee percentage cannot exceed 100.");
       await setSetting(key, n);
       await stateClear(id);
-      return ctx.reply("✅ Setting saved successfully: "+(s.state==="set_fee"?"⭐"+money(n):n));
+      return ctx.reply("✅ Setting saved successfully: "+n+(s.state==="set_fee"?"%":""));
     }
     if (s.state === "set_payment_channel") {
       if (!text) return ctx.reply("Send a public payment channel @username/link or numeric channel ID.");
