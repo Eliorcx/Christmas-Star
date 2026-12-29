@@ -1225,13 +1225,12 @@ bot.action(/^wd_refund:(\d+):(yes|no)$/, async ctx => {
   const text = "❌ WITHDRAWAL DECLINED\n\nYour withdrawal of ⭐" + money(w.amount) + " has been declined.\n\nReason: " + s.data.reason +
     (refund ? "\n\nYour funds have been refunded." : "\n\nYour funds have not been refunded.");
   await bot.telegram.sendMessage(String(w.user_id), text);
-  const paidTo=await setting("payment_channel","Not configured");
-  await notifyPaymentChannel("❌ NEW WITHDRAWAL REQUEST DECLINED\n\nUser ID: "+w.user_id+
+  await notifyPaymentChannel("❌ WITHDRAWAL DECLINED\n\nUser ID: "+w.user_id+
     "\n\nAmount requested: ⭐"+money(w.amount)+"\n\nFee: ⭐"+money(w.fee)+
-    "\n\nAmount to be paid: ⭐"+money(w.payout_amount)+
+    "\n\nAmount paid: ⭐"+money(w.payout_amount)+
     "\n\nWallet: "+(w.payout_channel||"Not provided")+
-    "\n\nPaid to: "+paidTo+
-    "\n\nStatus: DECLINED\n\nRefunded: "+(refund?"Yes":"No")+
+    "\n\nReason for declining: "+s.data.reason+
+    "\n\nStatus: DECLINED"+
     "\n\nBot: @"+(await bot.telegram.getMe()).username);
   await ctx.reply("Withdrawal declined. User and payment channel notified.");
   await dispatchReviewQueue("withdrawals");
