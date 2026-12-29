@@ -274,8 +274,7 @@ async function getRequiredChannels(userId) {
   return unique;
 }
 
-// Channels in active Auto Verify Tasks are access requirements too, but are
-// deliberately kept out of the initial /start compulsory-channel list.
+// Auto Verify Task channels are checked only inside their own task flow.
 async function getAccessRequiredChannels(userId) {
   const [visible, tasks] = await Promise.all([
     getRequiredChannels(userId),
@@ -298,7 +297,8 @@ async function getAccessRequiredChannels(userId) {
 }
 
 async function missingRequiredChannels(userId) {
-  const required=await getAccessRequiredChannels(userId),missing=[];
+  // Only normal compulsory channels can restrict general bot access.
+  const required=await getRequiredChannels(userId),missing=[];
   for(const channel of required){
     const target=channelTarget(channel.link);
     if(!target){missing.push({...channel,error:"This channel link cannot be checked."});continue;}
@@ -309,6 +309,60 @@ async function missingRequiredChannels(userId) {
     }catch(e){console.error("Required channel membership check failed:",channel.name,e.message);missing.push({...channel,error:"Membership could not be verified."});}
   }
   return missing;
+}
+async function revokeLeftAutoTaskRewards(userId, chatId) {
+  const tasks = await db.query(
+    `SELECT t.id,t.title,t.reward,s.id AS submission_id
+     FROM tasks t
+     JOIN task_submissions s ON s.task_id=t.id
+     WHERE t.verification_type='membership' AND s.user_id=$1 AND s.status='approved'`,
+    [userId]
+  );
+  for (const task of tasks.rows) {
+    const target = channelTarget((await db.query("SELECT link FROM tasks WHERE id=$1",[task.id])).rows[0]?.link);
+    if (!target) continue;
+    try {
+      const chat = await bot.telegram.getChat(target);
+      if (String(chat.id) !== String(chatId)) continue;
+      const client = await db.connect();
+      let reversed = false;
+      try {
+        await client.query("BEGIN");
+        const locked = await client.query(
+          `SELECT s.id,t.reward,t.title FROM task_submissions s
+           JOIN tasks t ON t.id=s.task_id
+           WHERE s.id=$1 AND s.user_id=$2 AND s.status='approved'
+           FOR UPDATE OF s`,
+          [task.submission_id,userId]
+        );
+        if (locked.rows.length) {
+          const item = locked.rows[0];
+          await client.query("UPDATE users SET balance=balance-$1 WHERE user_id=$2",[item.reward,userId]);
+          await client.query(
+            "UPDATE task_submissions SET status='rejected',rejection_reason=$1,reviewed_at=NOW() WHERE id=$2",
+            ["Membership left; rejoin the task channel and tap Done again.",task.submission_id]
+          );
+          reversed = true;
+        }
+        await client.query("COMMIT");
+      } catch (e) {
+        await client.query("ROLLBACK");
+        throw e;
+      } finally {
+        client.release();
+      }
+      if (reversed) {
+        try {
+          await bot.telegram.sendMessage(String(userId),
+            "⚠️ AUTO VERIFY TASK REVOKED\\n\\nTask: "+task.title+
+            "\\nReason: You left the task channel.\\nReward deducted: -⭐"+money(task.reward)+
+            "\\n\\nRejoin the channel and open the task again to tap Done.");
+        } catch (e) { console.error("Auto task revocation notice failed:",e.message); }
+      }
+    } catch (e) {
+      console.error("Auto task membership revocation failed:",task.id,e.message);
+    }
+  }
 }
 async function syncReferralRewardStatus(referredUserId) {
   const referred=await userRow(referredUserId);
@@ -1563,6 +1617,7 @@ bot.on("chat_member", async ctx => {
       }catch(e){console.error("Could not match referral channel:",e.message);}
     }
     if(isRequired) await syncReferralRewardStatus(person.id);
+    if (!nowMember) await revokeLeftAutoTaskRewards(person.id, update.chat.id);
   } catch(e) {
     console.error("Could not record channel membership event:",e.message);
   }
